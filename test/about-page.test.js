@@ -59,7 +59,7 @@ test('关于弹窗：版本号 / 开源地址 / 功能简介齐全，入口也�
   }
   assert.match(
     html,
-    /id="about-repo" href="https:\/\/github\.com\/NepPure\/tarkov-offline-map"/,
+    /id="about-repo" href="https:\/\/github\.com\/Alcatraz1337\/tarkov-offline-map-updated"/,
     '关于页必须给出 GitHub 地址',
   );
   for (const kw of ['日志识图', '截图定位', '悬浮小地图', '标记与图例', '任务清单', '手动标注', '房间联机']) {

@@ -129,7 +129,7 @@ function check(name, ok, detail) {
   })()`);
   check('顶栏「关于」能打开关于弹窗', about.open === true);
   check('弹窗里显示版本号', about.ver === `v${version}`, `${about.ver}（package.json ${version}）`);
-  check('弹窗里有 GitHub 地址', about.repoHref === 'https://github.com/NepPure/tarkov-offline-map', about.repoHref);
+  check('弹窗里有 GitHub 地址', about.repoHref === 'https://github.com/Alcatraz1337/tarkov-offline-map-updated', about.repoHref);
   check('功能简介条目齐全（≥7 条且含房间联机）', about.feats.length >= 7 && about.feats.some((t) => t.includes('房间联机')), `${about.feats.length} 条`);
   check('写明「默认不联网」', /默认不联网/.test(about.note), about.note.slice(0, 40) + '…');
   check('有一句话简介', about.desc.length > 30, `${about.desc.length} 字`);
@@ -152,7 +152,7 @@ function check(name, ok, detail) {
       },
     ],
   ]).then((r) => r[0]);
-  check('开源地址指向本仓库', linkInfo.href === 'https://github.com/NepPure/tarkov-offline-map', linkInfo.href);
+  check('开源地址指向本仓库', linkInfo.href === 'https://github.com/Alcatraz1337/tarkov-offline-map-updated', linkInfo.href);
   check('开源地址挂了点击处理（交给系统浏览器，不在窗口里跳转）', /click/.test(String(listeners)), `listeners=${listeners}`);
 
   // 4) 关闭

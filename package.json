@@ -1,7 +1,7 @@
 {
   "name": "tarkov-offline-map",
   "productName": "塔科夫地图",
-  "version": "2.5.2",
+  "version": "2.6.0",
   "description": "塔科夫地图 - 日志自动识别地图 + 截图定位 + 悬浮小地图，默认完全本地运行；房间联机（和队友互看位置与标注）为可选功能",
   "main": "main.js",
   "private": true,
@@ -9,11 +9,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NepPure/tarkov-offline-map.git"
+    "url": "git+https://github.com/Alcatraz1337/tarkov-offline-map-updated.git"
   },
-  "homepage": "https://github.com/NepPure/tarkov-offline-map",
+  "homepage": "https://github.com/Alcatraz1337/tarkov-offline-map-updated",
   "bugs": {
-    "url": "https://github.com/NepPure/tarkov-offline-map/issues"
+    "url": "https://github.com/Alcatraz1337/tarkov-offline-map-updated/issues"
   },
   "scripts": {
     "start": "electron .",

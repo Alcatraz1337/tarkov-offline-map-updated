@@ -109,12 +109,14 @@ jobs:
             服务端两条路都行：Docker 镜像 `docker run -d -p 8787:8787 ghcr.io/neppure/tarkov-offline-map-server:latest`
             或者同一个 Release 里的 **Windows 单文件服务端** `tarkov-offline-map-server-*-win-x64.exe`（服务端有独立的版本号）
             （双击即启动，窗口里会打印该填的服务器地址与端口；用法见 [server/README.md](https://github.com/NepPure/tarkov-offline-map/blob/main/server/README.md)）
-          - 全部离线内置：15 张地图中文数据、赛季文件刷点与位置参考截图、**5442 件物品与跳蚤价格（PVP / PVE 分开）**、
+          - 全部离线内置：16 张地图中文数据与楼层平面图、赛季文件刷点、**5442 件物品与跳蚤价格（PVP / PVE 分开）**、
             弹药 / 防具 / 钥匙、藏身处与制作 / 交换 / 倒卖、BOSS 与 BTR 路线、赛季特质，
-            以及 **546 个任务的中文说明、攻略与 1472 张攻略截图**
+            以及 **564 个任务的中文说明与攻略截图**
           - 未做代码签名，SmartScreen 提示"未知发布者"时选择"仍要运行"
           - 游戏需使用**无边框/窗口化**模式，悬浮小地图与图钉化地图才能显示在游戏画面之上
-          - 使用说明与原理见 [README](https://github.com/NepPure/tarkov-offline-map#readme)
+          - 使用说明与原理见 [README](https://github.com/Alcatraz1337/tarkov-offline-map-updated#readme)
+          - 本项目 fork 自 [NepPure/tarkov-offline-map](https://github.com/NepPure/tarkov-offline-map)；
+            楼层平面图、任务攻略与截图来自 [逃离塔科夫中文Wiki](https://www.eftarkov.com)，版权归原站与原作者所有
 
           更新内容见下方。
           EOF

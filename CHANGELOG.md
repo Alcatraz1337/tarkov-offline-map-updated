@@ -1,7 +1,8 @@
 # 更新日志
 
 本项目的每个版本都打语义化 tag（`v2.2.0`），Release 页面上有对应版本的说明与下载：
-<https://github.com/NepPure/tarkov-offline-map/releases>
+<https://github.com/Alcatraz1337/tarkov-offline-map-updated/releases>
+（2.5.2 及更早版本见原项目 <https://github.com/NepPure/tarkov-offline-map/releases>）
 
 这个文件由开发者按**提交记录**手工整理（每个提交的正文里本来就写清了"改了什么、为什么、怎么验"）。
 想按提交记录草拟一份（例如准备下次发布时）：
@@ -13,7 +14,12 @@ npm run changelog -- --from v2.1.0 --to HEAD       # 指定区间
 
 ---
 
-## [未发布]
+## [2.6.0] — 2026-12-30
+
+### 致谢
+
+- 特别感谢 **[逃离塔科夫中文Wiki](https://www.eftarkov.com)** 及其全体贡献者：这一版的楼层平面图、
+  新增任务与位置、任务攻略都来自他们长期的整理。内容版权归原站与原作者所有，觉得有用请多去支持他们。
 
 ### 新增
 

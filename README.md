@@ -1,7 +1,7 @@
 # 塔科夫实时地图 (tarkov-offline-map)
 
-[![Build & Release (Windows)](https://github.com/NepPure/tarkov-offline-map/actions/workflows/build.yml/badge.svg)](https://github.com/NepPure/tarkov-offline-map/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/NepPure/tarkov-offline-map)](https://github.com/NepPure/tarkov-offline-map/releases/latest)
+[![Build & Release (Windows)](https://github.com/Alcatraz1337/tarkov-offline-map-updated/actions/workflows/build.yml/badge.svg)](https://github.com/Alcatraz1337/tarkov-offline-map-updated/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Alcatraz1337/tarkov-offline-map-updated)](https://github.com/Alcatraz1337/tarkov-offline-map-updated/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 《逃离塔科夫》的第三方实时地图辅助工具：
@@ -11,7 +11,7 @@
 
 ## 下载（Windows 免安装）
 
-到 [Releases](https://github.com/NepPure/tarkov-offline-map/releases/latest) 下载
+到 [Releases](https://github.com/Alcatraz1337/tarkov-offline-map-updated/releases/latest) 下载
 `tarkov-offline-map-<版本>-win-x64-portable.exe`（portable 单文件，双击即用，约 372MB，
 内含 16 张地图数据（含新图「末路」）与全部楼层平面图、
 以及 v2.5 的资料库数据（物品/价格/弹药/防具/钥匙/交换/制作/BOSS）与
@@ -977,6 +977,13 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 - `main.js` 的"定时自动截图"段：把配置/局内状态喂给 runner，并按 5 秒节流把状态广播给界面
 - 只在**局内（日志里出现过进图行）+ 游戏窗口在最前面**时按；连续 3 次没拿到新坐标自动暂停
 - `tools/verify-autoshot.js` 用干跑模式验收（`TAKOV_AUTOSHOT_DRY=1`，只记状态不发按键）
+
+## 致谢
+
+- **[逃离塔科夫中文Wiki](https://www.eftarkov.com)**：特别感谢！本项目的楼层平面图、部分任务与位置、任务说明、
+  攻略和截图都来自他们和全体贡献者长期的整理。内容版权归原站与原作者所有，觉得有用请多去支持他们。
+- [NepPure/tarkov-offline-map](https://github.com/NepPure/tarkov-offline-map)：本仓库 fork 自该项目，感谢原作者。
+- [tarkov.dev / the-hideout](https://tarkov.dev) 与 kaedeori 站点：地图点位与物品数据。
 
 ## 免责声明
 

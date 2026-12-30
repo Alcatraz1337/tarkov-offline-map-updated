@@ -132,6 +132,8 @@ jobs:
 
   image:
     name: Build & push image
+    # 镜像属于原项目的 ghcr 命名空间，fork 没有推送权限；服务端没改动，继续用原镜像即可
+    if: github.repository_owner == 'NepPure'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20
