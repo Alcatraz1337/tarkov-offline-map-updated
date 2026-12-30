@@ -30,7 +30,7 @@ test('赛季文件类型：8 类且带中文名与图标', () => {
 
 test('赛季文件刷点：数量与字段完整', () => {
   assert.ok(season.total > 100, `刷点总数异常: ${season.total}`);
-  assert.strictEqual(season.season, 1);
+  assert.ok(Number.isInteger(season.season) && season.season >= 1, `赛季编号异常: ${season.season}`);
   let n = 0;
   for (const [mapId, entry] of Object.entries(season.maps)) {
     assert.ok(entry.key && entry.name, `${mapId} 缺地图信息`);
@@ -66,13 +66,12 @@ test('赛季文件刷点：坐标基本落在地图 bounds 内（社区提交存
   if (outliers.length) console.log(`[season] ${outliers.length}/${total} 个刷点超出底图 bounds（上游社区数据）`);
 });
 
-test('赛季文件刷点：每个点都能离线看到位置参考截图', () => {
-  const imgDir = path.join(DATA, 'season-images');
-  assert.ok(fs.existsSync(imgDir), 'data/season-images 目录缺失（运行 npm run fetch:season:images）');
+test('赛季文件刷点：上游给了参考截图的点都能离线看到', () => {
   let n = 0, missing = [];
   for (const entry of Object.values(season.maps)) {
     for (const p of entry.points) {
       n++;
+      if (!p.image) continue; // 新赛季开头站台还没有截图，卡片里不显示即可
       if (!p.imageLocal) { missing.push(`${p.uuid} 缺 imageLocal`); continue; }
       const f = path.join(DATA, p.imageLocal);
       if (!fs.existsSync(f) || fs.statSync(f).size < 1024) missing.push(p.imageLocal);
@@ -80,7 +79,7 @@ test('赛季文件刷点：每个点都能离线看到位置参考截图', () =>
   }
   assert.deepStrictEqual(missing.slice(0, 5), [], `${missing.length} 张参考截图缺失`);
   assert.strictEqual(n, season.total);
-  assert.ok(season.images && season.images.count >= 400, '缺少 images 元数据');
+  assert.ok(season.images, '缺少 images 元数据');
 });
 
 test('地图数据包含 1.1.5.0 新增的 BTR 站点', () => {

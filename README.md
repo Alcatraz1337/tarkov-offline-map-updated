@@ -13,7 +13,7 @@
 
 到 [Releases](https://github.com/NepPure/tarkov-offline-map/releases/latest) 下载
 `tarkov-offline-map-<版本>-win-x64-portable.exe`（portable 单文件，双击即用，约 372MB，
-内含 15 张地图数据、实验室/迷宫/破冰船的瓦片底图、赛季文件参考截图，
+内含 16 张地图数据（含新图「末路」）与全部楼层平面图、
 以及 v2.5 的资料库数据（物品/价格/弹药/防具/钥匙/交换/制作/BOSS）与
 **5442 件物品图标、中文 Wiki 的 1891 张攻略截图** —— 全部离线内置，运行时零网络请求），
 校验值见同页 `SHA256SUMS.txt`。
@@ -69,7 +69,9 @@ Boss、出生点、散落物资、BTR 站点、**赛季文件刷点**、地名�
 4. **楼层判定**：`z`(高度) 落在各楼层 `layers[].extents[].height` 区间且位于该层区域矩形内 → 自动切层
    （SVG 底图按 `data-layer` 分组：Ground_Level / First_Floor / Second_Floor / ...）。
 
-5. **底图有两种**：
+5. **底图统一用中文 Wiki 的楼层平面图**（`data/basemaps/`，每层一个 SVG；`npm run fetch:basemaps`）。
+   图片像素到游戏坐标的换算在构建期用两边共有的任务点/撤离点/钥匙门反解，写进 `data/basemaps.json`。
+   Wiki 还没有的图才退回站台底图，那有两种：
    - 大多数图用上游的 **SVG**（`data/maps/*.svg`），矢量、可无限放大；
    - 实验室 / 迷宫 / 破冰船在上游就**没有 SVG**，用的是"卫星图"瓦片（`tilePath`）。
      原站这套瓦片的层级是**固定 `zoom=3`**（每层 8×8 = 64 块），本项目把瓦片按原样落到
@@ -144,15 +146,16 @@ tarkov-offline-map/
 │  ├─ map.html|css|js        主地图窗口
 │  └─ minimap.html|js        圆形小地图悬浮窗
 ├─ data/
-│  ├─ maps-dump.json         15 张地图完整配置（投影/楼层/撤离点/boss/物资/BTR…）
+│  ├─ maps-dump.json         16 张地图完整配置（投影/楼层/撤离点/boss/物资/BTR…）
 │  ├─ manual-extracts.json   人工补录点位（上游缺漏：灯塔载具撤离点等 5 条；加载时合并，不会被抓取覆盖）
+│  ├─ basemaps/ + basemaps.json  各图楼层平面图（中文 Wiki）与坐标换算
 │  ├─ maps/*.svg             各图 SVG 底图（内含全部楼层 data-layer）
-│  ├─ tiles/                 实验室/迷宫/破冰船的瓦片底图（z=3，每层 8×8，约 1230 张 PNG / 10MB）
 │  ├─ season-documents.json  赛季文件刷点（419 个点 / 14 张图 / 8 类文件，含中文元数据与参考截图路径）
-│  ├─ season-images/         位置参考截图原图（419 张 webp，约 73MB，离线可看）
 │  └─ icons/                 标记图标 + season_<类型>.webp 赛季文件图标
 ├─ tools/
 │  ├─ fetch-all.js           数据快照脚本（重新拉取地图配置 + SVG）
+│  ├─ fetch-basemaps.js      楼层平面图下载 + 与游戏坐标对齐（中文 Wiki）
+│  ├─ fetch-wiki-quests.js   用中文 Wiki 地图补齐缺失的任务与位置
 │  ├─ fetch-tiles.js         实验室/迷宫/破冰船的瓦片底图下载（原站固定 z=3，约 1230 张）
 │  ├─ fetch-season.js        赛季文件刷点快照（含中文名/说明/图标）
 │  ├─ fetch-season-images.js 赛季文件位置参考截图下载（原图）
@@ -164,7 +167,7 @@ tarkov-offline-map/
 │  ├─ verify-exe.ps1         打包版验收（启动/截屏/零残留）
 │  ├─ verify-exe-cdp.js      打包版深检（标记/赛季文件/截图查看器/小地图）
 │  ├─ verify-mini-input.js   小地图真实鼠标输入验收（拖动/按钮/位置记忆）
-│  ├─ verify-raster.js       瓦片底图（实验室/迷宫/破冰船）+ 楼层下拉 + 小地图开关验收（28 项，隔离实例）
+│  ├─ verify-raster.js       平面图底图（全部地图）+ 楼层下拉 + 小地图开关验收（隔离实例）
 │  ├─ verify-exe-tiles.js    打包版同款验收（自造隔离配置目录 + 起 exe + 查版本/雷达/瓦片，6 项）
 │  ├─ diagnose-renderer.js   渲染层诊断：窗口白屏/空的时候抓异常与 console 报错（隔离实例）
 │  ├─ verify-about.js        关于页面验收（标题改名/纯本地徽标移除/版本号/GitHub 地址/设置里的入口）
@@ -237,7 +240,7 @@ npm run visual-test  # 可视化自检：自动注入工厂位置并截屏到 te
 
 
 **为什么是手动勾选**：游戏日志里拿不到"当前接了哪些任务"的可靠数据（详见下节"关于自动识别"），
-所以做法是：把**完整任务库**（515 个任务 / 608 个区域 / 310 个任务物品刷新点）做成离线可搜索的清单，
+所以做法是：把**完整任务库**（564 个任务，其中 58 个来自中文 Wiki）做成离线可搜索的清单，
 你自己勾选在做的，地点就画到地图上。
 
 | 操作 | 效果 |
@@ -870,6 +873,9 @@ npm run fetch:data               # 重新拉取地图配置与 SVG（默认站�
                                  # 注意：抓取只覆盖 data/maps-dump.json，人工补录在 data/manual-extracts.json 里不受影响
 npm run fetch:tiles              # 重新下载无 SVG 地图的瓦片底图（实验室/迷宫/破冰船）
 npm run fetch:quests             # 重新拉取任务/目标/区域坐标 + 中文名（写入 data/quests-dump.json，约 560KB）
+npm run fetch:guides             # 任务攻略 + 任务页结构（下面两步要用）
+npm run fetch:basemaps           # 楼层平面图 + 坐标对齐（中文 Wiki）
+npm run fetch:wiki-quests        # 补齐 tarkov.dev 缺的任务与位置（中文 Wiki；每次 fetch:quests 之后都要跑）
 npm run fetch:season             # 重新拉取赛季文件刷点 + 类型图标
 npm run fetch:season:images      # 下载赛季文件位置参考截图原图（约 73MB）
 npm run fetch:icons              # 补齐标记图标
@@ -892,6 +898,7 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 |---|---|---|---|
 | 点位（撤离点/转移点/Boss/出生点/钥匙/开关/危险区/物资/BTR） | **tarkov.dev JSON 镜像** `https://json.tarkov.dev/{pve\|regular\|season}/maps`（一次 8.2MB，字段与我们所用完全对应，含 `transferItem`、新转移点、修正过的坐标） | `https://api.tarkov.dev/graphql`（支持 `lang: zh`，但 2026-09 实测常报 `GraphQL server unavailable`）；补漏用 Tarkov Market / wiki（见下） | 按 ID 逐图 diff（用 `node tools/check-upstream.js`，或自己拉镜像比 `extracts/transits/...` 的 ID 集合与坐标） |
 | 点位中文名 | kaedeori 站台（`lang: zh`） | GraphQL `lang: zh` | 站台静态版本号变化 |
+| 底图（全部地图） | **逃离塔科夫中文Wiki** `https://www.eftarkov.com/map/<id>` 的 `/assets/maps/` | 下面两行（Wiki 没有的图） | `npm run fetch:basemaps` |
 | 底图 SVG | kaedeori 素材包 `interactive-map/<版本>/assets/maps/*.svg` | 官方仓库 **the-hideout/tarkov-dev-svg-maps**（每张图单独文件、有提交历史，可精确定位哪张重画了） | `manifest.json` 的 sha256 一比即可；官方仓库看单文件 commit |
 | 瓦片底图（实验室/迷宫/破冰船） | kaedeori CDN（固定 z=3，每层 8×8） | — | `npm run fetch:tiles` 前后比对文件数/大小 |
 | 任务 + 目标坐标 + 中文 | `json.tarkov.dev/{mode}/tasks` + `tasks_zh` | 同源 GraphQL | `npm run fetch:quests` 后看任务数变化 |
@@ -983,7 +990,7 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 塔科夫官方禁止任何第三方辅助工具，仅供学习与离线/单人模式自用，风险自负。
 地图数据来源：tarkov.dev / the-hideout 开源底图 + kaedeori 站点的公开只读数据快照；
 物品、价格、弹药、防具、交换与制作配方来自 [tarkov.dev](https://tarkov.dev) 的公开数据快照；
-**任务描述、任务攻略与攻略截图来自「[逃离塔科夫中文Wiki](https://www.eftarkov.com)」**
+**地图楼层平面图、部分任务及位置、任务描述、任务攻略与攻略截图来自「[逃离塔科夫中文Wiki](https://www.eftarkov.com)」**
 （本项目为开源非商业项目，已注明来源并逐任务回链，内容版权归原站与原作者所有；如权利人不同意收录请提 issue，我们会移除）；
 BOSS 数据来自 kaedeori 站点的公开只读接口；
 任务与任务区域坐标来自 [tarkov.dev](https://tarkov.dev) 的公开数据快照（`json.tarkov.dev/regular/*`）；

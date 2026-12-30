@@ -36,7 +36,7 @@ if (files.length) {
   ok(!hasFile('server/server.js'), '不应含 server/server.js（服务端本体不该进客户端安装包）');
   ok(!hasFile('server/Dockerfile'), '不应含 server/Dockerfile');
   // 无 SVG 的地图（实验室/迷宫/破冰船）的瓦片底图必须一起打进包，否则那三张图又变成"只有标记没有地面"
-  ok(files.some((f) => f.startsWith('/data/tiles/') && f.endsWith('.png')), '清单含 data/tiles 瓦片底图（实验室/迷宫/破冰船）');
+  ok(files.some((f) => f.startsWith('/data/basemaps/') && f.endsWith('.svg')), '清单含 data/basemaps 平面图底图');
 }
 
 // ---- 2) 源码字符串 ----
@@ -61,7 +61,7 @@ const need = [
   'roomHint', '已加入房间', 'handshakeTimeoutMs', 'roomHintManual',
   // 2.0.2：实验室/迷宫/破冰船的瓦片底图 + 设置页小地图开关真正开关窗口 + JSON 读取容错 BOM
   //        + 楼层改下拉框（#floor-select）
-  'satelliteLayout', 'raster-base', 'app://data/tiles/', 'hasBasemap', 'applyMiniVisible', 'readJsonFile',
+  'satelliteLayout', 'raster-base', 'basemapMatrix', 'plan-base', 'app://data/tiles/', 'hasBasemap', 'applyMiniVisible', 'readJsonFile',
   'floor-select',
   // 2.1.1：战局提示音（匹配等待服务器 / 匹配到了 / 进图倒计时最后几秒）
   'raidAlert', 'BEEP_TONES', 'match-queue', 'match-found', 'MatchingCompleted', 'GameSpawned', 'GameStarting',

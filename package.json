@@ -33,6 +33,8 @@
     "fetch:data": "node tools/fetch-all.js",
     "fetch:tiles": "node tools/fetch-tiles.js",
     "fetch:quests": "node tools/fetch-quests.js",
+    "fetch:basemaps": "node tools/fetch-basemaps.js",
+    "fetch:wiki-quests": "node tools/fetch-wiki-quests.js",
     "fetch:icons": "node tools/fetch-icons.js",
     "fetch:season": "node tools/fetch-season.js",
     "fetch:season:images": "node tools/fetch-season-images.js",

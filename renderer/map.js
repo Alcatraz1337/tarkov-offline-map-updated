@@ -843,22 +843,20 @@ function onPlayerSettled(pos, heading) {
 }
 async function loadMapDetail(entry, mapKey) {
   try {
-    const json = await (await fetch('app://data/maps-dump.json')).json();
-    const detail = json.maps.map((m) => m.detail).find((d) => d.id === entry?.id)
-      || json.maps.map((m) => m.detail).find((d) => d.key === mapKey);
-    if (!detail) { $('#empty-hint').classList.add('show'); return null; }
+    const res = await fetch(`app://data/map-detail/${encodeURIComponent(entry?.id || mapKey || '')}`);
+    if (!res.ok) { $('#empty-hint').classList.add('show'); return null; }
+    const detail = await res.json();
     let svgText = null;
-    if (detail.svgPath) {
+    if (!detail.basemap && detail.svgPath) {
       const file = detail.svgPath.split('/').pop();
       try { svgText = await (await fetch(`app://data/maps/${file}`)).text(); } catch (e) { console.warn('SVG 缺失', file, e); }
     }
-    // 没有 SVG 的图（实验室/迷宫/破冰船）用本地瓦片当底图；有没有下过由主进程扫盘告诉我们
+    // 底图随 detail.basemap 下发；Wiki 没有的图才退回站台 SVG / 本地瓦片（下没下过由主进程扫盘告诉我们）
     const meta = entry || state.maps.find((m) => m.key === detail.key) || null;
-    await view.setMap(detail, svgText, { tileDirs: meta?.tiles || null });
+    // 赛季文件刷点随图注入（没有刷点的地图自动为空）
+    await view.setMap(detail, svgText, { tileDirs: meta?.tiles || null, season: state.season });
     // 换图后上一次手动选的层未必存在（海关的 3 层到灯塔就没有）—— 没有就回"自动"
     if (view.floor !== 'auto' && !(view.floors || []).some((l) => l.key === view.floor)) view.setFloor('auto');
-    // 赛季文件刷点按当前地图 id 注入（无刷点的地图自动为空）
-    view.setSeasonDocuments(state.season, detail.id);
     // 手动标注也按地图分开注入（换图不会串味）
     const annos = anno.store[detail.id] || [];
     view.setAnnotations(annos);
@@ -923,7 +921,8 @@ function syncFloorPicker() {
 
 /** 状态栏的楼层文案（手动选层后立刻刷新，不用等下一次状态广播） */
 function renderFloorStatus() {
-  $('#st-floor').textContent = `楼层: ${view.floor === 'auto' ? '自动' : view.floor}`;
+  const picked = (view.floors || []).find((l) => l.key === view.floor);
+  $('#st-floor').textContent = `楼层: ${view.floor === 'auto' ? '自动' : picked ? floorLabel(picked.name) : view.floor}`;
 }
 
 /** 用户在下拉框里选了一层：渲染层立刻生效，同时告诉主进程 */
@@ -1005,9 +1004,10 @@ function showQuestCard(item, zone) {
     rows.push(`<div class="row">${isSpot ? '刷新点' : '区域'}属于目标: <b>${escapeHtml(typeLabel(obj.type))}</b>${obj.optional ? '（可选）' : ''} ${escapeHtml(obj.text || '')}${obj.count > 1 ? ` ×${obj.count}` : ''}</div>`);
   }
   if (zone) {
-    const y = Number.isFinite(zone.y) ? zone.y : 0;
-    const floor = zone.top != null && zone.bottom != null ? ` · 高度 ${zone.bottom.toFixed(1)}~${zone.top.toFixed(1)}m` : '';
-    rows.push(`<div class="row">坐标: ${zone.x.toFixed(1)}, ${y.toFixed(1)}, ${zone.z.toFixed(1)}${floor}</div>`);
+    // 来自 Wiki 地图的点没有高度，只有楼层名：别拿 0.0 冒充高度
+    const y = Number.isFinite(zone.y) ? zone.y.toFixed(1) : '-';
+    const floor = zone.floor ? ` · ${escapeHtml(zone.floor)}` : zone.top != null && zone.bottom != null ? ` · 高度 ${zone.bottom.toFixed(1)}~${zone.top.toFixed(1)}m` : '';
+    rows.push(`<div class="row">坐标: ${zone.x.toFixed(1)}, ${y}, ${zone.z.toFixed(1)}${floor}</div>`);
     const me = view.player;
     if (me) rows.push(`<div class="row">距你: ${Math.hypot(zone.x - me.x, zone.z - me.z).toFixed(0)} 米</div>`);
   }
@@ -1047,7 +1047,7 @@ function showQuestCard(item, zone) {
       ${task.wiki ? '<button id="qc-wiki-en">英文 Wiki</button>' : ''}
       <button id="qc-check">${quest.checked.has(task.id) ? '取消勾选' : '勾选此任务'}</button>
     </div>
-    <div class="row muted qg-src">任务来自 tarkov.dev · 攻略与截图来自 <a href="${zhUrl}" id="qc-src">逃离塔科夫中文Wiki</a>${guide && guide.updatedAt ? `（更新于 ${escapeHtml(guide.updatedAt)}）` : ''}${guide ? '' : '（本任务暂无 Wiki 页）'}</div>`;
+    <div class="row muted qg-src">任务来自 ${task.source === 'eftarkov' ? '逃离塔科夫中文Wiki' : 'tarkov.dev'} · 攻略与截图来自 <a href="${zhUrl}" id="qc-src">逃离塔科夫中文Wiki</a>${guide && guide.updatedAt ? `（更新于 ${escapeHtml(guide.updatedAt)}）` : ''}${guide ? '' : '（本任务暂无 Wiki 页）'}</div>`;
   card.classList.remove('hidden');
 
   card.querySelector('#info-close').addEventListener('click', () => card.classList.add('hidden'));

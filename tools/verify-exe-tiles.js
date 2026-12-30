@@ -191,7 +191,7 @@ function check(name, ok, detail) {
     console.log('\n--- 瓦片底图（tools/verify-exe-cdp.js --tiles）---');
     const r = spawnSync(process.execPath, [path.join(__dirname, 'verify-exe-cdp.js'), `--port=${PORT}`, '--tiles'], { encoding: 'utf-8' });
     const out = `${r.stdout || ''}${r.stderr || ''}`;
-    const lines = out.split('\n').filter((l) => /cdp\] (版本|tiles)|TILES-CHECK/.test(l));
+    const lines = out.split('\n').filter((l) => /cdp\] (版本|basemap)|TILES-CHECK/.test(l));
     lines.forEach((l) => console.log(l.trim()));
     check('打包版瓦片底图检查通过', r.status === 0, r.status === 0 ? 'TILES-CHECK PASS' : `退出码 ${r.status}`);
   } finally {

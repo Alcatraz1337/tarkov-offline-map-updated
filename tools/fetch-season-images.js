@@ -57,7 +57,7 @@ async function fetchOne(point) {
   const doc = JSON.parse(fs.readFileSync(DOCS, 'utf8'));
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const points = [];
-  for (const entry of Object.values(doc.maps)) for (const p of entry.points) points.push(p);
+  for (const entry of Object.values(doc.maps)) for (const p of entry.points) if (p.image) points.push(p); // 新赛季开头站台还没有参考截图
   console.log(`[images] 共 ${points.length} 张参考截图，并发 ${CONC}`);
 
   let done = 0, bytes = 0, failed = 0, cached = 0;

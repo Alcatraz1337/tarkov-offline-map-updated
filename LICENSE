@@ -28,5 +28,8 @@ SOFTWARE.
   各自权利人所有；本项目仅作学习与离线自用，不含任何游戏客户端文件。
 - 地图点位数据快照来自社区项目 tarkov.dev / the-hideout（底图源于
   https://github.com/the-hideout/tarkov-dev-svg-maps，遵循其原始许可）。
+- 楼层平面图（data/basemaps）、部分任务及位置、任务攻略与截图来自「逃离塔科夫中文Wiki」
+  （https://www.eftarkov.com，© 逃离塔科夫中文Wiki），著作权归该站及原作者所有，**不在本仓库
+  MIT 许可范围内**；该站未公开授予转载许可，再分发前请先取得其同意。
 - 中文数据与赛季文件刷点快照取自 kaedeori 站点的公开只读接口。
 - 如需在其它项目中使用上述素材，请自行确认并遵守上游许可。

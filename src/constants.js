@@ -18,11 +18,20 @@ const BUNDLE_TO_RAIDCODE = {
   city_preset: 'TarkovStreets',
   city: 'TarkovStreets',
   customs_preset: 'bigmap',
+  end_of_line_preset: 'End_of_line',
+  end_of_line: 'End_of_line',
   customs: 'bigmap',
   factory_day_preset: 'factory4_day',
   factory_day: 'factory4_day',
+  factory_event_preset: 'factory_event',
+  factory_event: 'factory_event',
   factory_night_preset: 'factory4_night',
   factory_night: 'factory4_night',
+  // 破冰船 / 码头的 bundle 名没有真实日志佐证，按命名规律推断；认不出时还有 NetworkGameCreate 兜底
+  icebreaker_preset: 'Icebreaker',
+  icebreaker: 'Icebreaker',
+  laboratory_event_preset: 'laboratory_event',
+  laboratory_event: 'laboratory_event',
   laboratory_preset: 'laboratory',
   laboratory: 'laboratory',
   labyrinth_preset: 'Labyrinth',
@@ -42,6 +51,8 @@ const BUNDLE_TO_RAIDCODE = {
   shopping_mall: 'Interchange',
   shoreline_preset: 'Shoreline',
   shoreline: 'Shoreline',
+  terminal_preset: 'Terminal',
+  terminal: 'Terminal',
   woods_preset: 'Woods',
   woods: 'Woods',
 };
@@ -54,6 +65,7 @@ const BUNDLE_TO_RAIDCODE = {
 const RCID_TO_RAIDCODE = {
   bigmap: 'bigmap',
   city: 'TarkovStreets',
+  end_of_line: 'End_of_line',
   factory_day: 'factory4_day',
   factory_night: 'factory4_night',
   laboratory: 'laboratory',
@@ -65,6 +77,8 @@ const RCID_TO_RAIDCODE = {
   sandbox_sl: 'Sandbox_start',
   shopping_mall: 'Interchange',
   shoreline: 'Shoreline',
+  terminal: 'Terminal',
+  icebreaker: 'Icebreaker',
   woods: 'Woods',
 };
 
@@ -88,11 +102,17 @@ const RAIDCODE_TO_MAPKEY = {
   TarkovStreets: 'streets-of-tarkov',
   laboratory: 'the-lab',
   Labyrinth: 'the-labyrinth',
+  End_of_line: 'endofline',
+  Terminal: 'terminal',
+  Icebreaker: 'icebreaker',
+  factory_event: 'factory',
+  laboratory_event: 'the-lab',
 };
 
 // 地图 key → 仓库 data/maps/ 下的 SVG 文件名（与 maps-dump 的 svgPath basename 对应）
 const MAPKEY_TO_SVG = {
   terminal: 'Terminal.svg',
+  endOfLine: 'EndOfLine.svg',
   streets: 'StreetsOfTarkov.svg',
   groundZero: 'GroundZero.svg',
   groundZero21: 'GroundZero.svg',

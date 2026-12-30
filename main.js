@@ -356,19 +356,11 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
-// 渲染层是直接 fetch('app://data/maps-dump.json') 拿地图数据的（不走 IPC），
-// 所以人工补录点位（data/manual-extracts.json）必须在这里也合并一次，否则
-// 主进程内存里有、画面上却没有。序列化结果缓存起来，避免每次换图重算 7MB。
-let mergedDumpBuffer = null;
-function mergedDump() {
-  if (mergedDumpBuffer) return mergedDumpBuffer;
-  const file = path.join(DATA_DIR, 'maps-dump.json');
-  const raw = JSON.parse(fs.readFileSync(file, 'utf-8'));
-  const stat = mapsData.applyOverlay(raw.maps, DATA_DIR);
-  mergedDumpBuffer = Buffer.from(JSON.stringify(raw), 'utf-8');
-  appLog(`maps-dump 合并人工补录: +${stat.applied}（跳过 ${stat.skipped}）`);
-  return mergedDumpBuffer;
-}
+// 渲染层换图时 fetch('app://data/map-detail/<地图 id 或 key>') 只拿那一张图。
+// 数据直接取自启动时已加载的 mapsData（人工补录点位已合并），不再为一张图传输/解析整份 dump。
+const MAP_DETAIL_PREFIX = 'data/map-detail/';
+// 这些目录的图片在一次运行里不会变，允许渲染层缓存（重建标记时不必反复读盘）
+const CACHEABLE_IMAGE = /^data\/(icons|tiles|basemaps)\//;
 
 function registerAppProtocol() {
   protocol.handle('app', async (request) => {
@@ -379,13 +371,15 @@ function registerAppProtocol() {
     const full = path.normalize(path.join(REPO_ROOT, rel));
     if (!full.startsWith(REPO_ROOT)) return new Response('forbidden', { status: 403 });
     try {
-      if (rel === 'data/maps-dump.json') {
-        return new Response(mergedDump(), {
+      if (rel.startsWith(MAP_DETAIL_PREFIX)) {
+        const which = rel.slice(MAP_DETAIL_PREFIX.length);
+        const detail = mapsData.getById(which) || mapsData.getByKey(which);
+        if (!detail) return new Response('no such map', { status: 404 });
+        return new Response(JSON.stringify(detail), {
           headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
           status: 200,
         });
       }
-      const st = fs.statSync(full);
       const type = full.endsWith('.html') ? 'text/html'
         : full.endsWith('.css') ? 'text/css'
         : full.endsWith('.js') ? 'text/javascript'
@@ -394,8 +388,9 @@ function registerAppProtocol() {
         : full.endsWith('.png') ? 'image/png'
         : full.endsWith('.webp') ? 'image/webp'
         : 'application/octet-stream';
-      return new Response(fs.readFileSync(full), {
-        headers: { 'content-type': type, 'cache-control': 'no-store' },
+      const cache = CACHEABLE_IMAGE.test(rel) && type.startsWith('image/') ? 'max-age=86400' : 'no-store';
+      return new Response(await fs.promises.readFile(full), {
+        headers: { 'content-type': type, 'cache-control': cache },
         status: 200,
       });
     } catch (e) {
@@ -2155,7 +2150,7 @@ app.whenReady().then(() => {
   // 手动标注（世界坐标，独立文件）
   annotations.load(ANNOTATIONS_FILE);
   appLog(`annotations loaded: ${JSON.stringify(annotations.stats())}`);
-  state.mapsVersion = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'maps-dump.json'), 'utf-8')).fetchedAt || null;
+  state.mapsVersion = mapsData.get().fetchedAt;
   state.appVersion = app.getVersion();
 
   Menu.setApplicationMenu(null); // app:// 的协议处理器已在 whenReady 第一句注册（见上面的说明）

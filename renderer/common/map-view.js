@@ -285,7 +285,6 @@ export class MapView {
     this.tiles = null;           // 瓦片底图元数据（无 SVG 的图才有，见 #buildTileLayers）
     this.rasterRoot = null;      // 瓦片底图 <g>（楼层按需创建，见 #ensureRasterLayer）
     this.layerReady = null;
-    this.markerEls = [];
     this.markerCache = null;     // 当前地图标记列表 [{group,x,z,y,label,color,size}]
     this.seasonDocs = null;      // 当前地图的赛季文件刷点 [{uuid,itemId,x,y,z}]
     this.seasonTypes = null;     // 赛季文件类型元数据 { itemId: {type,name,shortName,icon,color} }
@@ -432,7 +431,7 @@ export class MapView {
     this._raf = requestAnimationFrame(() => {
       this._raf = null;
       this.#renderTransform();
-      this.#renderOverlay();
+      this.#renderOverlay({ viewOnly: true });
     });
   }
 
@@ -486,7 +485,8 @@ export class MapView {
   }
 
   #worldToScreen(px, py) {
-    const r = this.el.getBoundingClientRect();
+    // 一次重画里尺寸不会变：由 #renderOverlay 量一次（_size），别让上千个标记各触发一次布局计算
+    const r = this._size || this.el.getBoundingClientRect();
     const dx = px - this.view.cx, dy = py - this.view.cy;
     const cos = Math.cos(this.view.rot), sin = Math.sin(this.view.rot);
     return {
@@ -496,12 +496,10 @@ export class MapView {
   }
 
   #retarget(sx, sy, px, py) {
-    const r = this.el.getBoundingClientRect();
     const nx = this.#worldToScreen(px, py);
     this.view.cx += (sx - nx.x) / this.view.scale;
     this.view.cy += (sy - nx.y) / this.view.scale;
-    this.#renderTransform();
-    this.#renderOverlay(); // 标记覆盖层必须随视图一起重算
+    this.#requestRender(); // 底图与标记覆盖层一起重算；滚轮一帧来好几下时合并成一次
   }
 
   // ------------------------------------------------------------------ Map
@@ -510,17 +508,31 @@ export class MapView {
    * @param svgText SVG 底图文本（有 SVG 的图才有）
    * @param opts.tileDirs 本地已有的瓦片层 { 远端 tilePath: 'data/tiles 下的目录' }
    *                      （由主进程 listMaps 提供，无 SVG 的图才会用到）
+   * @param opts.season   赛季文件刷点全量数据；随图一起给可省一次重画
    */
   async setMap(detail, svgText, opts = {}) {
     this.detail = detail;
     this.proj = makeProjection(detail);
     this.px = mapPixelBounds(detail, this.proj);
     // 无 SVG 的图走瓦片底图：只有本地确实下过瓦片才开，否则保持原来的"无底图"模式
-    this.tiles = (!svgText && detail.tilePath) ? this.#buildTileLayers(detail, opts.tileDirs) : null;
-    this.baseLayer = detail.svgLayer || (this.tiles ? this.tiles.baseKey : null);
-    this.layers = (detail.layers || []).map((l) => ({
-      name: l.name, svgLayer: l.svgLayer || l.name, extents: l.extents || [],
-    }));
+    this.tiles = (!detail.basemap && !svgText && detail.tilePath) ? this.#buildTileLayers(detail, opts.tileDirs) : null;
+    // 平面图底图：每层一个 SVG 文件，点位与底图的对应关系由 toGame 换算（见 tools/fetch-basemaps.js）
+    this.plan = detail.basemap ? {
+      ...detail.basemap,
+      matrix: basemapMatrix(detail.basemap.toGame, this.proj),
+      floors: detail.basemap.floors.map((f) => ({ ...f, el: null })),
+    } : null;
+    if (this.plan) {
+      if (this.plan.view) this.px = planViewBounds(this.plan.view, this.plan.matrix);
+      this.baseLayer = this.plan.base;
+      this.layers = this.plan.floors.filter((f) => f.key !== this.plan.base)
+        .map((f) => ({ name: f.name, svgLayer: f.key, extents: f.extents }));
+    } else {
+      this.baseLayer = detail.svgLayer || (this.tiles ? this.tiles.baseKey : null);
+      this.layers = (detail.layers || []).map((l) => ({
+        name: l.name, svgLayer: l.svgLayer || l.name, extents: l.extents || [],
+      }));
+    }
     // 楼层列表（顶栏下拉与自动楼层共用同一份，避免两处各拼一套 key 对不上）
     this.floors = this.#buildFloors();
     window.__viewDebug = {
@@ -530,6 +542,7 @@ export class MapView {
       bounds: detail.bounds,
       px: this.px,
       svgLayer: detail.svgLayer,
+      plan: this.plan ? { base: this.plan.base, floors: this.plan.floors.map((f) => f.key), matrix: this.plan.matrix } : null,
       tiles: this.tiles ? {
         baseKey: this.tiles.baseKey,
         zoom: this.tiles.zoom,
@@ -543,12 +556,12 @@ export class MapView {
     this.worldG.innerHTML = '';
     this.baseSvg = null;
     this.rasterRoot = null;
-    this.markerEls = [];
     this.markerCache = null;
     this.markerCounts = null;
     this.#resetOverlay();
     this.#buildBase(svgText);
     this.#buildOverlay();
+    if (opts.season) this.#applySeason(opts.season, detail.id);
     await this.loadIcons();
     // 视野：以地图中心为起点
     this.view.cx = this.px.minX + this.px.width / 2;
@@ -572,6 +585,7 @@ export class MapView {
    *    —— 上游那串名字是按船体分段编号的，直接用看着是乱的
    */
   #buildFloors() {
+    if (this.plan) return this.plan.floors.map((f) => ({ key: f.key, name: f.name, title: f.name, extents: f.extents }));
     if (!this.tiles) {
       return [
         { key: this.baseLayer || '一层', name: '一层', title: '一层', extents: [] },
@@ -615,6 +629,7 @@ export class MapView {
   }
 
   #buildBase(svgText) {
+    if (this.plan) return this.#buildPlanBase();
     if (this.tiles) return this.#buildRasterBase();
     if (!svgText) return;
     try {
@@ -643,6 +658,30 @@ export class MapView {
     }
   }
 
+  #buildPlanBase() {
+    this.planRoot = document.createElementNS(NS, 'g');
+    this.planRoot.setAttribute('class', 'plan-base');
+    this.planRoot.setAttribute('transform', `matrix(${this.plan.matrix.join(' ')})`);
+    this.worldG.appendChild(this.planRoot);
+    this.#applyFloor();
+  }
+
+  /** 平面图切层：切到哪层才加载哪层，加载过的留着 */
+  #applyPlanFloor() {
+    const target = this.#resolveFloorLayer();
+    const want = this.plan.floors.find((f) => f.key === target) || this.plan.floors.find((f) => f.key === this.plan.base);
+    if (!want.el) {
+      const img = document.createElementNS(NS, 'image');
+      img.setAttribute('href', `app://data/${want.file}`);
+      img.setAttribute('width', String(this.plan.width));
+      img.setAttribute('height', String(this.plan.height));
+      img.setAttribute('data-layer', want.key);
+      this.planRoot.appendChild(img);
+      want.el = img;
+    }
+    for (const f of this.plan.floors) if (f.el) f.el.setAttribute('display', f === want ? 'block' : 'none');
+  }
+
   #buildRasterBase() {
     this.rasterRoot = document.createElementNS(NS, 'g');
     this.rasterRoot.setAttribute('class', 'raster-base');
@@ -659,6 +698,7 @@ export class MapView {
   }
 
   #applyFloor() {
+    if (this.plan) return this.#applyPlanFloor();
     if (this.tiles) return this.#applyRasterFloor();
     if (!this.baseSvg) return;
     const target = this.#resolveFloorLayer();
@@ -742,7 +782,7 @@ export class MapView {
   }
 
   #inExtent(ext, x, z) {
-    if (!ext.bounds) return false;
+    if (!ext.bounds) return true; // 没写范围 = 全图（工厂、破冰船各层只按高度分）
     for (const rect of ext.bounds) {
       const [x1, z1] = rect[0], [x2, z2] = rect[1];
       const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
@@ -1440,6 +1480,7 @@ export class MapView {
 
   /** 图标素材清单（data/icons/manifest.json） */
   async loadIcons() {
+    if (this.iconSet && this.iconSet.size) return; // 清单运行期不变，换图不用重取
     try {
       const m = await (await fetch('app://data/icons/manifest.json')).json();
       this.iconSet = new Set(Object.keys(m.files || {}));
@@ -1572,13 +1613,17 @@ export class MapView {
    * @param {string} mapId 当前地图 id（tarkov map id）
    */
   setSeasonDocuments(data, mapId) {
+    this.#applySeason(data, mapId);
+    this.#renderOverlay();
+  }
+
+  #applySeason(data, mapId) {
     this.seasonTypes = data?.types || null;
     this.seasonNo = data?.season || null;
     const entry = data?.maps ? data.maps[mapId] : null;
     this.seasonDocs = entry?.points?.length ? entry.points : null;
     this.markerCache = null;
     this.markerCounts = null;
-    this.#renderOverlay();
   }
 
   setViewMode({ follow, rotate }) {
@@ -1652,10 +1697,83 @@ export class MapView {
     this.overlaySvg.appendChild(this.peerLayer);
     this.playerEl = document.createElementNS(ns, 'g');
     this.overlaySvg.appendChild(this.playerEl);
+    // 标记单独一层：平移时整层挪动即可（见 #moveMarkers）
+    this.markerLayer = document.createElementNS(ns, 'g');
+    this.markerLayer.setAttribute('class', 'marker-layer');
+    this.overlaySvg.appendChild(this.markerLayer);
+    this._drawn = null;
   }
 
-  #renderOverlay() {
+  /**
+   * 重画覆盖层。标记（整图上千个）只在"画什么"真的变了时才重建 DOM，
+   * 玩家/标注/队友/任务更新与平移都复用已有的（见 #markerInputs / #moveMarkers）。
+   * @param {{viewOnly?: boolean}} [opts] viewOnly = 拖动/滚轮的中间帧：
+   *        缩放时标记先按比例放缩，停手后再精确重画。
+   */
+  #renderOverlay({ viewOnly = false } = {}) {
     if (!this.detail) return;
+    this._size = this.el.getBoundingClientRect();
+    try {
+      this.#renderShapes();
+      if (!this.#moveMarkers(viewOnly)) this.#renderMarkers();
+      this.#renderMeasure();
+    } finally {
+      this._size = null;
+    }
+  }
+
+  /** 标记随缩放的大小系数（屏幕尺寸基本恒定，只随缩放轻微增长） */
+  #markerSizeFactor() {
+    const uiScale = Math.max(0.5, Math.min(2, this.markerScale || 1));
+    // 小地图：图标明显放大（原来固定 12px，在游戏里"跟蚂蚁一样"完全看不清），并跟随"标记大小"设置
+    if (this.mini) return uiScale;
+    const ref = this.refScale || this.view.scale;
+    return Math.max(0.55, Math.min(1.8, Math.pow(this.view.scale / (ref || 1), 0.2))) * uiScale;
+  }
+
+  /** 决定"标记画成什么样"的全部输入（视野除外）；任何一项变了都要重建 */
+  #markerInputs() {
+    return [
+      this.markerCache, this.iconSet, this.markerToggles, this.labelToggles,
+      this.showAllHeights ? null : this.#resolveFloorLayer(),
+      this.nearestExfil, this.markerScale, this.labelScale, this.refScale,
+    ];
+  }
+
+  /**
+   * 视野变化时复用已有标记，不重建 DOM（整图标记上千个，逐帧重建一帧要 50ms 以上）。
+   *  - 平移：整层挪一下，只改一个属性；
+   *  - 缩放：逐个改 transform，图标先按比例缩放，停手后再精确重画一次（标签显隐、最小字号等）。
+   * 雷达按圆盘裁剪标记（视野一变集合就变），旋转/改尺寸也不适用 —— 返回 false 走整体重建。
+   */
+  #moveMarkers(viewOnly) {
+    const d = this._drawn;
+    const { view, _size: size } = this;
+    if (this.mini || !d || d.rot !== view.rot || d.width !== size.width || d.height !== size.height) return false;
+    if (!viewOnly && d.builtScale !== view.scale) return false;
+    const inputs = this.#markerInputs();
+    if (!this.markerCache || inputs.some((v, i) => v !== d.inputs[i])) return false;
+    if (d.scale === view.scale) {
+      const from = this.#worldToScreen(d.cx, d.cy); // 画的时候在正中的那个点，现在跑到哪了
+      this.markerLayer.setAttribute('transform', `translate(${from.x - size.width / 2} ${from.y - size.height / 2})`);
+      return true;
+    }
+    const k = this.#markerSizeFactor() / d.sizeFactor;
+    this.markerLayer.removeAttribute('transform');
+    for (const it of d.items) {
+      const s = this.#worldToScreen(it.p.x, it.p.y);
+      it.el.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${k})`);
+      // 撤离点轮廓是真实地理范围，要跟着地图比例走，而不是跟着图标
+      if (it.poly) it.poly.setAttribute('transform', `scale(${view.scale / d.builtScale / k}) translate(${-it.s.x} ${-it.s.y})`);
+    }
+    Object.assign(d, { cx: view.cx, cy: view.cy, scale: view.scale });
+    clearTimeout(this._settle);
+    this._settle = setTimeout(() => this.#renderOverlay(), 140);
+    return true;
+  }
+
+  /** 标记以外的图层：任务区域 / 标注 / 队友 / 玩家与轨迹 */
+  #renderShapes() {
     this.#renderQuests();
     this.#renderAnnos();
     this.#renderPeers();
@@ -1689,18 +1807,17 @@ export class MapView {
         this.trailEl.setAttribute('points', '');
       }
     }
-    // 标记（图标 + 中文名标签，复刻原站样式）
+  }
+
+  /** 标记（图标 + 中文名标签，复刻原站样式）：整体重建 */
+  #renderMarkers() {
+    clearTimeout(this._settle);
     const markers = this.#visibleMarkers();
+    const items = [];
     const frag = document.createDocumentFragment();
-    this.markerEls = [];
     // 标记大小（复刻原站逻辑：屏幕尺寸恒定≈24px/文字12px，乘以用户"标记大小"设置，
     // 并随缩放轻微增长；下限保证整图视图仍可辨识）
-    const ref = this.refScale || this.view.scale;
-    const uiScale = Math.max(0.5, Math.min(2, this.markerScale || 1));
-    // 小地图：图标明显放大（原来固定 12px，在游戏里"跟蚂蚁一样"完全看不清），并跟随"标记大小"设置
-    const sf = this.mini
-      ? uiScale
-      : Math.max(0.55, Math.min(1.8, Math.pow(this.view.scale / (ref || 1), 0.2))) * uiScale;
+    const sf = this.#markerSizeFactor();
     const miniLabeled = this.mini ? this.#miniLabelSet(markers) : null;
     for (const m of markers) {
       // "地名"没有图标、标记本身就是那行字：关掉它的文字就没什么可画的了（图例里对它只给
@@ -1710,6 +1827,8 @@ export class MapView {
       const s = this.#worldToScreen(px.x, px.y);
       const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       el.setAttribute('transform', `translate(${s.x} ${s.y})`);
+      const item = { el, p: px, s, poly: null };
+      items.push(item);
       // 撤离点区域轮廓
       if (m.outline && m.group.startsWith('extract')) {
         const pts = m.outline.map((q) => {
@@ -1725,6 +1844,7 @@ export class MapView {
         poly.setAttribute('stroke-width', this.mini ? '1' : String(1.5 / this.view.scale));
         poly.setAttribute('transform', `translate(${-s.x} ${-s.y})`);
         el.appendChild(poly);
+        item.poly = poly;
       }
       // 图标 + 标签（复刻原站：图标 24px 级 / 文字 12px 级，随"标记大小"设置与缩放微调）
       const icon = this.#iconFor(m);
@@ -1795,13 +1915,12 @@ export class MapView {
         this.onMarkerClick && this.onMarkerClick(m);
       });
       frag.appendChild(el);
-      this.markerEls.push(el);
-      m._el = el;
     }
-    const old = this.overlaySvg.querySelectorAll('.map-marker');
-    old.forEach((o) => o.remove());
-    this.overlaySvg.appendChild(frag);
-    this.#renderMeasure();
+    this.markerLayer.removeAttribute('transform');
+    this.markerLayer.replaceChildren(frag);
+    const { cx, cy, scale, rot } = this.view;
+    const { width, height } = this._size;
+    this._drawn = { cx, cy, scale, rot, width, height, builtScale: scale, sizeFactor: sf, items, inputs: this.#markerInputs() };
   }
 
   /** 尺子测距覆盖层 */
@@ -2572,6 +2691,27 @@ export function satelliteLayout(detail, proj) {
   const y1 = Math.min(last, Math.floor((px.maxY - 1) / tileSize));
   if (!(x1 >= x0) || !(y1 >= y0)) return null;
   return { zoom, scale, tileSize, step: tileSize / scale, x0, x1, y0, y1 };
+}
+
+/**
+ * 平面图像素 -> 地图像素空间的仿射矩阵（SVG matrix 的 a b c d e f）。
+ * toGame 把图片像素换成游戏坐标，再过一遍投影；两步都是仿射，取三个点就能定下来。
+ */
+export function basemapMatrix(toGame, proj) {
+  const at = (px, py) => proj.project(
+    toGame.X[0] * px + toGame.X[1] * py + toGame.X[2],
+    toGame.Z[0] * px + toGame.Z[1] * py + toGame.Z[2],
+  );
+  const o = at(0, 0), u = at(1, 0), v = at(0, 1);
+  return [u.x - o.x, u.y - o.y, v.x - o.x, v.y - o.y, o.x, o.y];
+}
+
+/** 图片像素矩形 -> 地图像素空间的外接矩形（与 mapPixelBounds 同形） */
+function planViewBounds([ax, ay, bx, by], [a, b, c, d, e, f]) {
+  const pts = [[ax, ay], [bx, ay], [ax, by], [bx, by]].map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
 
 function headingAngle(detail, quat, proj) {

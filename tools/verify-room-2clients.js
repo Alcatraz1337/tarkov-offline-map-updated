@@ -6,19 +6,19 @@
  *   - verify-room.js：一个真客户端 + 脚本队友（跑得快，适合开发时回归）
  *   - 这个脚本：两个真客户端互相看（连截图定位 -> 房间 -> 对方地图这条完整链路都真跑）
  *
- * 脚本自己起服务端、自己拉两个客户端（第二个用 TAKOV_USER_DATA 换配置目录，互不干扰），
- * 跑完把两个客户端、服务端都收掉，并还原第一个客户端（也就是你日常用的那份）的配置。
+ * 脚本自己起服务端、自己拉两个客户端，各用一份隔离配置（含各自的截图目录），跑完全部收掉。
+ * 绝不碰你日常那份配置：以前甲直接用它、靠收尾"还原"，页面没就绪时读回来的是错误对象，
+ * 结果把真实的房间配置冲掉了（踩过）。
  *
  * 用法：
  *   node tools/verify-room-2clients.js
  *   node tools/verify-room-2clients.js --port=8799 --keep    # 不自动关，留着看
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { buildArgs } = require('./lib/spawn-electron'); // 让步参数（受限宿主）+ 稳定参数
-const { mkTempDir } = require('./lib/suite'); // 隔离配置放工作区内（受限宿主 %TEMP% 不可写）
+const { makeProfile } = require('./lib/suite'); // 隔离配置放工作区内（受限宿主 %TEMP% 不可写）
 
 const ROOT = path.join(__dirname, '..');
 const arg = (n, d) => {
@@ -183,16 +183,17 @@ function makeClient(port, label) {
   if (!h) process.exit(1);
 
   // 2) 两个真客户端（第二个换 userData，互不干扰）
-  const altDir = mkTempDir('takov-alt-');
+  const profA = makeProfile('takov-a-');
+  const profB = makeProfile('takov-b-');
   const electron = require('electron');
   const spawnClient = (cdpPort, userData) =>
     spawn(electron, buildArgs({ port: cdpPort }), {
       cwd: ROOT,
-      env: userData ? { ...process.env, TAKOV_USER_DATA: userData } : { ...process.env },
+      env: { ...process.env, TAKOV_USER_DATA: userData },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-  const procA = spawnClient(CDP_A, null); // 甲：你日常这份配置（跑完会还原）
-  const procB = spawnClient(CDP_B, altDir); // 乙：临时配置目录
+  const procA = spawnClient(CDP_A, profA.userData);
+  const procB = spawnClient(CDP_B, profB.userData);
   const A = makeClient(CDP_A, '甲');
   const B = makeClient(CDP_B, '乙');
 
@@ -206,12 +207,8 @@ function makeClient(port, label) {
     } catch {}
   };
 
-  const origCfg = { room: null, toggles: null, annos: null };
   try {
     check('两个客户端都连上了调试端口', (await A.attach()) && (await B.attach()), `${CDP_A} / ${CDP_B}`);
-    origCfg.room = await A.ev('window.api.getConfig().then((c) => c.room || null)');
-    origCfg.toggles = await A.ev('window.api.getConfig().then((c) => c.markerToggles || null)');
-    origCfg.annos = await A.ev('window.api.getAnnotations()');
 
     // 3) 两端进同一个房间
     const stA = await A.join('127.0.0.1', ROOM, '甲号');
@@ -249,7 +246,7 @@ function makeClient(port, label) {
     check('两个客户端都在海关（同一张图）', !!mapId, String(mapId));
 
     // 6) 真链路：往截图目录扔一张"带坐标的截图"，甲那边应当自动定位并把位置同步给乙
-    const shotsDir = path.join(os.homedir(), 'Documents', 'Escape from Tarkov', 'Screenshots');
+    const shotsDir = profA.shots;
     const png1x1 = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',
@@ -472,32 +469,6 @@ function makeClient(port, label) {
     }
     check('甲回来后又出现：乙图上重新看到他的标注（不用他重画）', bAnnoBack >= 1, `count=${bAnnoBack}`);
 
-    // 收尾还原（甲用的是你日常那份配置）
-    if (origCfg.room) {
-      await A.ev(`window.api.setConfig({ room: ${JSON.stringify(origCfg.room)} })`);
-    }
-    if (origCfg.toggles) {
-      const cur = (await A.ev(`window.api.getConfig().then((c) => c.markerToggles || {})`)) || {};
-      const restore = { ...origCfg.toggles };
-      for (const k of Object.keys(cur)) if (!(k in origCfg.toggles)) restore[k] = null;
-      await A.ev(`window.api.setConfig({ markerToggles: ${JSON.stringify(restore)} })`);
-    }
-    await A.ev(`(async () => {
-      if (window.__anno && window.__anno.saveTimer) { clearTimeout(window.__anno.saveTimer); window.__anno.saveTimer = null; }
-      const all = await window.api.getAnnotations();
-      for (const k of Object.keys(all)) {
-        all[k] = all[k].filter((s) => !(s.id === ${JSON.stringify(drawnId)}));
-        if (!all[k].length) delete all[k];
-      }
-      await window.api.setAnnotations(${JSON.stringify(origCfg.annos || {})});
-      return true;
-    })()`);
-    await sleep(900);
-    const roomAfter = await A.ev(`window.api.getConfig().then((c) => c.room || null)`);
-    check('收尾：甲的配置已还原', JSON.stringify({ ...roomAfter, peerId: undefined }) === JSON.stringify({ ...origCfg.room, peerId: undefined }), JSON.stringify(roomAfter));
-    const annoAfter = await A.ev(`window.api.getAnnotations()`);
-    check('收尾：甲的标注已还原', JSON.stringify(annoAfter) === JSON.stringify(origCfg.annos || {}), JSON.stringify(Object.keys(annoAfter || {})));
-
     if (shotDropped) {
       for (const f of [shotPath, shotPath2, shotPath3]) {
         try {
@@ -514,7 +485,8 @@ function makeClient(port, label) {
       await sleep(1500);
     }
     try {
-      fs.rmSync(altDir, { recursive: true, force: true });
+      profA.cleanup();
+      profB.cleanup();
     } catch {}
   }
 

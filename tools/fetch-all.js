@@ -17,18 +17,57 @@ const path = require('path');
 const REPO = path.join(__dirname, '..');
 const BASE = 'https://member.kaedeori.com';
 const CHANNEL = 'tarkov';
-// 站台静态版本号需与线上一致（见 https://member.kaedeori.com 的 /assets/tarkov/static/<版本>/main.js）
 const arg = (name, dflt) => {
   const a = process.argv.find((x) => x.startsWith(`--${name}`));
   return a && a.includes('=') ? a.split('=')[1] : dflt;
 };
-const VERSION = arg('version', '4.10.7');
+// 站台静态版本号需与线上一致；默认从首页自动识别，--version=x.y.z 可手动指定
+const VERSION_ARG = arg('version', null);
+async function siteVersion() {
+  if (VERSION_ARG) return VERSION_ARG;
+  const m = (await (await fetch(BASE)).text()).match(/static\/(\d+\.\d+\.\d+)\//);
+  if (!m) throw new Error('首页上没找到站台静态版本号，请用 --version= 指定');
+  return m[1];
+}
 const GAME_MODE = arg('gameMode', 'pve');
 const OUT = arg('out', path.join('data', 'maps-dump.json'));
 // --lang zh 抓中文数据（地图/撤离点/Boss/物资/标签...名称中文化）
 const LANG = arg('lang', 'zh');
 
+/**
+ * 站台 4.13 起不再单列"中心区 21+ / 夜间工厂"，但任务坐标与 raidCode 仍按这两个 id 区分，
+ * 直接覆盖会让它们的任务点全部消失。它们与主图共用底图，缺席时沿用上一份快照的条目。
+ */
+const VARIANTS = {
+  '65b8d6f5cdde2479cb2a3125': '653e6760052c01c1c805532f', // 中心区 21+ -> 中心区
+  '59fc81d786f774390775787e': '55f2d3fd4bdc2d5f408b4567', // 夜间工厂 -> 工厂
+};
+function keepVariants(maps, prevMaps) {
+  for (const [id, baseId] of Object.entries(VARIANTS)) {
+    if (maps.some((m) => m.id === id)) continue;
+    const prev = prevMaps.find((m) => m.id === id);
+    const at = maps.findIndex((m) => m.id === baseId);
+    if (!prev || at < 0) { console.warn('[map] 变体图无法保留:', id); continue; }
+    const base = maps[at].detail;
+    const chance = new Map((base.bosses || []).map((b) => [b.boss && b.boss.name, b.spawnChance]));
+    const detail = {
+      ...prev.detail,
+      svgPath: base.svgPath,
+      tilePath: base.tilePath,
+      layers: base.layers,
+      // 站台已把"BEAR/USEC 小队"从 BOSS 里剔除，变体图保持同一口径；刷新率跟主图走
+      bosses: (prev.detail.bosses || [])
+        .filter((b) => !/^(BEAR|USEC)$/.test((b.boss && b.boss.name) || ''))
+        .map((b) => ({ ...b, spawnChance: chance.get(b.boss && b.boss.name) ?? b.spawnChance })),
+    };
+    maps.splice(at + 1, 0, { ...prev, detail });
+    console.log('[map] 沿用变体图:', prev.name);
+  }
+}
+
 (async () => {
+  const VERSION = await siteVersion();
+  console.log('[site] 静态版本', VERSION);
   const hash = crypto.createHash('md5').update(`${CHANNEL}${VERSION}`).digest('hex');
   const s = io(BASE, { reconnection: false, timeout: 25000, transports: ['websocket'], query: { channel: CHANNEL, version: VERSION, token: '', hash } });
   await new Promise((res, rej) => { s.on('connect', res); s.on('connect_error', rej); });
@@ -41,7 +80,10 @@ const LANG = arg('lang', 'zh');
     maps.push({ id: m.id, name: m.name, detail: res.data });
     console.log('[map]', m.name, 'bounds=', JSON.stringify(res.data.bounds), 'svg=', res.data.svgPath ? 'yes' : 'no');
   }
-  fs.writeFileSync(path.resolve(REPO, OUT), JSON.stringify({ fetchedAt: new Date().toISOString(), source: BASE, version: VERSION, gameMode: GAME_MODE, lang: LANG, maps }, null, 2));
+  const prevFile = path.join(REPO, 'data', 'maps-dump.json');
+  if (fs.existsSync(prevFile)) keepVariants(maps, JSON.parse(fs.readFileSync(prevFile, 'utf8')).maps);
+  // 不缩进：体积减半，应用启动时的读取/解析也跟着变快
+  fs.writeFileSync(path.resolve(REPO, OUT), JSON.stringify({ fetchedAt: new Date().toISOString(), source: BASE, version: VERSION, gameMode: GAME_MODE, lang: LANG, maps }));
   console.log('[data] saved ->', OUT);
 
   const svgDir = path.resolve(REPO, arg('svgDir', path.join('data', 'maps')));

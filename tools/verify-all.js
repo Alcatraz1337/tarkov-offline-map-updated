@@ -49,7 +49,7 @@ const SUITES = [
     script: 'verify-settings-live.js', kind: 'spawn', group: 'dev', port: 9345, timeoutMs: 240000,
   },
   {
-    id: 'raster', title: '瓦片底图（实验室/迷宫/破冰船）+ 楼层下拉 + 雷达开关',
+    id: 'raster', title: '平面图底图（全部地图）+ 楼层下拉 + 雷达开关',
     script: 'verify-raster.js', kind: 'spawn', group: 'dev', port: 9333, timeoutMs: 240000,
   },
   {

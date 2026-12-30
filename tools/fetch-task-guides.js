@@ -20,6 +20,7 @@
  *   node tools/fetch-task-guides.js               # 全量
  *   node tools/fetch-task-guides.js --limit=5     # 只抓前 5 个（冒烟）
  *   node tools/fetch-task-guides.js --only=<id>   # 只抓一个任务
+ *   node tools/fetch-task-guides.js --from-cache  # 用 build/wiki-html/ 里上次抓的页面重新解析，不联网
  */
 const fs = require('fs');
 const path = require('path');
@@ -28,9 +29,10 @@ const REPO = path.join(__dirname, '..');
 const BASE = 'https://www.eftarkov.com';
 const OUT = path.join(REPO, 'data', 'task-guides.json');
 const ASSETS = path.join(REPO, 'build', 'guide-assets.json');
+const STRUCTURE = path.join(REPO, 'build', 'wiki-task-structure.json');
 const QUEST_DUMP = path.join(REPO, 'data', 'quests-dump.json');
 
-const UA = 'tarkov-offline-map/2.5 (+https://github.com/neppure/tarkov-offline-map; open-source offline companion)';
+const UA = 'tarkov-offline-map (offline companion data tool)';
 
 const arg = (name, dflt) => {
   const a = process.argv.find((x) => x.startsWith(`--${name}`));
@@ -38,6 +40,8 @@ const arg = (name, dflt) => {
 };
 const LIMIT = Number(arg('limit', 0)) || 0;
 const ONLY = arg('only', null);
+const CACHE = path.join(REPO, 'build', 'wiki-html');
+const FROM_CACHE = process.argv.includes('--from-cache');
 
 // ---------- 文本工具 ----------
 const decode = (s) => String(s)
@@ -163,6 +167,40 @@ async function wikiTaskIds() {
   return [...ids];
 }
 
+/** 任务页原文；抓到的都落一份缓存，改解析规则时不用再打扰站点 */
+async function taskHtml(id) {
+  const file = path.join(CACHE, `${id}.html`);
+  if (FROM_CACHE) return fs.readFileSync(file, 'utf8');
+  const html = await fetchText(`${BASE}/task/${id}`);
+  fs.mkdirSync(CACHE, { recursive: true });
+  fs.writeFileSync(file, html);
+  return html;
+}
+
+/**
+ * 分目标攻略卡：2026-11 起站点把大部分攻略正文与截图从「任务攻略」挪到了每个目标下面的卡片里。
+ * 只收真有文字或截图的卡（光有一张小地图的不收，点位已经画在本软件自己的地图上了）。
+ */
+function objectiveGuides(html, shots) {
+  const out = [];
+  for (const c of html.split(/<article class="task-og-card"[^>]*>/).slice(1)) {
+    const card = c.split('</article>')[0];
+    const body = [];
+    const re = /<div class="task-og-desc[^"]*"[^>]*>/g;
+    for (let m = re.exec(card); m; m = re.exec(card)) body.push(sanitize(innerOfDiv(card, m.index), shots));
+    const seen = body.join('');
+    for (const m of card.matchAll(/<img[^>]*src="[^"]*\/uploads\/infoImg\/[^>]*>/g)) {
+      const img = sanitize(m[0], shots);
+      if (img && !seen.includes((img.match(/data-shot="[^"]*"/) || [''])[0])) body.push(img);
+    }
+    if (!body.join('')) continue;
+    const title = plain((card.match(/class="task-og-name"[^>]*>([\s\S]*?)<\/div>/) || [])[1] || '');
+    const no = plain((card.match(/class="task-og-index"[^>]*>([\s\S]*?)<\/span>/) || [])[1] || '');
+    out.push(`<h4>${esc([no, title].filter(Boolean).join('. '))}</h4>${body.map((b) => (/^<(p|ul|ol|table|blockquote)/.test(b) ? b : `<p>${b}</p>`)).join('')}`);
+  }
+  return out.join('');
+}
+
 /** 解析一个任务页 */
 function parseTask(html, id) {
   const shots = new Set();
@@ -180,9 +218,11 @@ function parseTask(html, id) {
 
   const meta = {};
   const chips = [...head.matchAll(/<span class="px-2\.5 py-1[^"]*"[^>]*>([\s\S]*?)<\/span>/g)].map((m) => plain(m[1])).filter(Boolean);
-  if (chips.length) meta.trader = chips[0];
-  if (chips.length > 1) meta.map = chips[1];
-  if (chips.length > 2) meta.level = chips[2];
+  meta.trader = decode((head.match(/<span class="inline-flex[^>]*title="([^"]+)">\s*<img src="\/uploads\/trader\//) || [])[1] || '') || null;
+  const level = chips.find((c) => /^等级/.test(c));
+  if (level) meta.level = level;
+  const mapChip = (head.match(/<i class="fas fa-map[^>]*><\/i>([^<]*)</) || [])[1];
+  if (mapChip && mapChip.trim()) meta.map = mapChip.trim();
   const upd = (html.match(/更新于\s*([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]+)/) || [])[1];
   if (upd) meta.updatedAt = upd;
   const views = (html.match(/([0-9,]+)\s*浏览/) || [])[1];
@@ -231,8 +271,9 @@ function parseTask(html, id) {
   const illus = (html.match(ILLUS_RE) || [])[1] || null;
   for (const m of html.matchAll(/\/uploads\/infoImg\/([A-Za-z0-9_.-]+)/g)) shots.add(m[1].replace(/\.[a-z]+$/i, ''));
 
-  const guideBlock = divByClass(html, 'rich-guide-content');
-  const guideHtml = guideBlock ? sanitize(guideBlock, shots) : null;
+  // 目标卡片里也嵌着 rich-guide-content，先剔掉卡片再找，免得同一批图收两遍
+  const guideBlock = divByClass(html.replace(/<article class="task-og-card"[\s\S]*?<\/article>/g, ''), 'rich-guide-content');
+  const guideHtml = ((guideBlock ? sanitize(guideBlock, shots) : '') + objectiveGuides(html, shots)) || null;
 
   return {
     id,
@@ -251,6 +292,26 @@ function parseTask(html, id) {
   };
 }
 
+/**
+ * 任务目标与点位的对应关系（交给 fetch-wiki-quests.js，不进应用数据）：
+ * 每个目标的攻略卡上有"在互动地图上查看位置"链接 /map/<mapId>?marker=<id,id…>。
+ */
+function parseObjectives(html) {
+  const objectives = [...html.matchAll(/<span class="task-objective-index[^>]*>\s*\d+\s*<\/span>\s*<div class="flex-1">\s*<div>([\s\S]*?)<\/div>/g)]
+    .map((m) => ({ text: plain(m[1]), markers: [] }));
+  const cards = html.split(/<article class="task-og-card" id="task-objective-guide-/).slice(1);
+  for (const c of cards) {
+    const o = objectives[Number.parseInt(c, 10) - 1];
+    if (!o) continue;
+    for (const m of c.split('</article>')[0].matchAll(/href="\/map\/[0-9a-f]{24}\?marker=([^"&]+)/g)) {
+      o.markers.push(...decodeURIComponent(m[1]).split(',').filter(Boolean));
+    }
+  }
+  const rel = html.match(/前置任务<\/div>([\s\S]*?)<\/div>/);
+  const requires = rel ? [...rel[1].matchAll(/href="\/task\/([0-9a-f]{24})"/g)].map((m) => m[1]) : [];
+  return { objectives, requires };
+}
+
 // ---------- 主流程 ----------
 (async () => {
   const dump = JSON.parse(fs.readFileSync(QUEST_DUMP, 'utf8'));
@@ -259,7 +320,7 @@ function parseTask(html, id) {
   let ids;
   if (ONLY) ids = [ONLY];
   else {
-    const wikiIds = await wikiTaskIds();
+    const wikiIds = FROM_CACHE ? fs.readdirSync(CACHE).map((f) => f.replace(/\.html$/, '')) : await wikiTaskIds();
     ids = [...new Set([...ourIds, ...wikiIds])];
     const onlyWiki = wikiIds.filter((id) => !ourIds.includes(id));
     console.log(`[ids] 本地 ${ourIds.length} + wiki 独有 ${onlyWiki.length} = ${ids.length}`);
@@ -269,6 +330,7 @@ function parseTask(html, id) {
   console.log(`[task] 开始抓取 ${ids.length} 个任务页…`);
 
   const guides = {};
+  const structure = {}; // id -> { objectives, requires }
   const assetUrls = new Map(); // url -> filename
   const failures = [];
   let done = 0;
@@ -279,9 +341,10 @@ function parseTask(html, id) {
     while (cursor < ids.length) {
       const id = ids[cursor++];
       try {
-        const html = await fetchText(`${BASE}/task/${id}`);
+        const html = await taskHtml(id);
         const g = parseTask(html, id);
         guides[id] = g;
+        structure[id] = parseObjectives(html);
         if (g.illustration) assetUrls.set(`/uploads/task/${g.illustration}`, g.illustration);
         for (const s of g.shots) {
           const m = html.match(new RegExp('/uploads/infoImg/(' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.[a-z]+)'));
@@ -292,7 +355,7 @@ function parseTask(html, id) {
       }
       done++;
       if (done % 10 === 0) process.stdout.write(`\r[task] ${done}/${ids.length}  失败 ${failures.length}  `);
-      await sleep(60);
+      if (!FROM_CACHE) await sleep(60);
     }
   }
   await Promise.all(Array.from({ length: CONC }, worker));
@@ -310,6 +373,8 @@ function parseTask(html, id) {
   };
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(payload));
+  fs.mkdirSync(path.dirname(ASSETS), { recursive: true });
+  fs.writeFileSync(STRUCTURE, JSON.stringify(structure));
   fs.writeFileSync(ASSETS, JSON.stringify({
     generatedAt: payload.fetchedAt,
     source: BASE,

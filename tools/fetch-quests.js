@@ -149,6 +149,9 @@ function computeStages(tasks) {
     const d = m.detail;
     if (d && d.id) ourMaps.set(d.id, { key: d.key, name: d.name, normalizedName: d.normalizedName });
   }
+  // "黑暗实验室"与实验室同一套几何，没有自己的底图：点位归到实验室上
+  const LAB = '5b0fc42d86f7744a585f9105';
+  const canon = (id) => (id === '6a294a5b5eb5f9a1700417b7' ? LAB : id);
 
   const [tasksRaw, zh, tradersRaw, tradersZh, itemsZh] = await Promise.all([
     get('tasks'),
@@ -191,7 +194,7 @@ function computeStages(tasks) {
       for (const grp of o.requiredKeys || []) for (const k of grp || []) usedItems.add(k);
       const zones = [];
       for (const z of o.zones || []) {
-        const mid = typeof z.map === 'string' ? z.map : z.map && z.map.id;
+        const mid = canon(typeof z.map === 'string' ? z.map : z.map && z.map.id);
         if (!mid || !ourMaps.has(mid)) continue; // 没有底图的图直接丢掉，免得点了没反应
         maps.add(mid);
         const outline = flatOutline(z.outline);
@@ -210,12 +213,13 @@ function computeStages(tasks) {
       }
       const spots = [];
       for (const pl of o.possibleLocations || []) {
-        if (!pl.map || !ourMaps.has(pl.map)) continue;
-        maps.add(pl.map);
+        const mid = canon(pl.map);
+        if (!mid || !ourMaps.has(mid)) continue;
+        maps.add(mid);
         for (const p of pl.positions || []) {
-          spots.push({ map: pl.map, x: round(p.x), y: round(p.y), z: round(p.z) });
+          spots.push({ map: mid, x: round(p.x), y: round(p.y), z: round(p.z) });
           spotCount++;
-          usedMaps.add(pl.map);
+          usedMaps.add(mid);
         }
       }
       for (const m of o.maps || []) maps.add(m);

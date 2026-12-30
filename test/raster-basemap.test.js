@@ -14,6 +14,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -128,22 +129,15 @@ test('satelliteLayout：瓦片落位与原站画布算法等价', async () => {
   }
 });
 
-test('listMaps：实验室/迷宫/破冰船已带瓦片底图，能出现在选图列表里', () => {
-  const mapsData = require('../src/maps-data');
-  mapsData.load(path.join(DATA, 'maps-dump.json'), { dataRoot: DATA });
-  const list = mapsData.listMaps();
-  const byKey = (k) => list.find((m) => m.key === k);
-  for (const key of ['the-lab', 'the-labyrinth', 'icebreaker']) {
-    const m = byKey(key);
-    assert.ok(m, `${key} 不在地图列表里`);
-    assert.strictEqual(m.hasSvg, false, `${key} 本来就没有 SVG`);
-    assert.ok(m.tiles && Object.keys(m.tiles).length > 0, `${key} 应已识别到本地瓦片`);
-    assert.ok(m.hasBasemap, `${key} 应可被选图（hasBasemap）`);
+test('localTileDirs：下过瓦片的层才算可用，没下过返回 null（退路，平时用平面图）', () => {
+  const { localTileDirs, tileLayerDir } = require('../src/tiles');
+  const lab = details.find((d) => d.key === 'the-lab');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'takov-tiles-'));
+  try {
+    assert.strictEqual(localTileDirs(tmp, lab), null);
+    fs.mkdirSync(path.join(tileLayerDir(tmp, lab.tilePath), '3'), { recursive: true });
+    assert.deepStrictEqual(Object.keys(localTileDirs(tmp, lab)), [lab.tilePath]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-  // 实验室要三层（一层/二层/技术层）
-  assert.strictEqual(Object.keys(byKey('the-lab').tiles).length, 3, '实验室应有 3 层瓦片');
-  // 有 SVG 的图不受影响，且不会被误标成瓦片图
-  const customs = byKey('customs');
-  assert.ok(customs.hasSvg && customs.hasBasemap, '海关仍走 SVG');
-  assert.strictEqual(customs.tiles, null, '海关没下瓦片，不应有瓦片层');
 });

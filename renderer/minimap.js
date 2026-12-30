@@ -57,8 +57,8 @@ const seasonReady = (async () => {
 })();
 
 async function getDetail(mapId) {
-  const json = await (await fetch('app://data/maps-dump.json')).json();
-  return json.maps.map((m) => m.detail).find((d) => d.id === mapId) || null;
+  const res = await fetch(`app://data/map-detail/${encodeURIComponent(mapId)}`);
+  return res.ok ? res.json() : null;
 }
 
 /**
@@ -271,7 +271,7 @@ async function applyState(s) {
     panOffset.x = 0; // 换图（新一局）：上一张图的偏移没有意义，回到居中
     panOffset.y = 0;
     let svgText = null;
-    if (detail.svgPath) {
+    if (!detail.basemap && detail.svgPath) {
       const file = detail.svgPath.split('/').pop();
       try { svgText = await (await fetch(`app://data/maps/${file}`)).text(); } catch {}
     }

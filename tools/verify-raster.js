@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * 瓦片底图（实验室/迷宫/破冰船）+ 楼层下拉 + 设置页小地图开关 的端到端验收。
+ * 平面图底图（全部地图，data/basemaps）+ 楼层下拉 + 设置页小地图开关 的端到端验收。
  *
  * 三件此前会出问题的事：
- *   1) 没有 SVG 的图不画底图 —— 实验室切过去只有标记没有地面，选图下拉里也没有它
+ *   1) 底图没画出来或跟标记对不上 —— 每张图都要有平面图、文件取得到、撤离点落在图上
  *   2) 设置页"启用小地图雷达"只写配置不动窗口 —— 顶栏开着雷达、进设置取消勾选、保存，
  *      窗口照样挂在桌面上
- *   3) 楼层是一排按钮 —— 破冰船 16 层甲板把顶栏撑成两行（现在是下拉框，"自动"默认）
+ *   3) 楼层是一排按钮 —— 破冰船十几层甲板把顶栏撑成两行（现在是下拉框，"自动"默认）
  *
  * 脚本自己起一个**隔离实例**（TAKOV_USER_DATA 指到临时目录），全程不读写你日常那份配置。
  *
@@ -147,12 +147,8 @@ async function main() {
     // ---------------------------------------------------------------- 1) 数据层
     const maps = await ev(`window.api.listMaps()`);
     const byKey = (k) => (maps || []).find((m) => m.key === k);
-    for (const key of ['the-lab', 'the-labyrinth', 'icebreaker']) {
-      const m = byKey(key);
-      check(`地图列表包含 ${key} 且带瓦片底图`,
-        m && m.hasBasemap && m.tiles && Object.keys(m.tiles).length > 0,
-        m ? `层数=${Object.keys(m.tiles || {}).length}` : '不存在');
-    }
+    check('每张图都有底图', (maps || []).length >= 16 && maps.every((m) => m.hasBasemap),
+      (maps || []).filter((m) => !m.hasBasemap).map((m) => m.name).join(',') || `${(maps || []).length} 张`);
     const labId = byKey('the-lab') && byKey('the-lab').id;
 
     // 先确认页面真的初始化完了。渲染层一旦抛异常（比如语法错误），window.__view 照样存在、
@@ -177,50 +173,32 @@ async function main() {
     let dbg = null;
     for (let i = 0; i < 40; i++) {
       dbg = await ev(`window.__viewDebug || null`);
-      if (dbg && dbg.detailKey === 'the-lab' && dbg.tiles) break;
+      if (dbg && dbg.detailKey === 'the-lab' && dbg.plan) break;
       await sleep(250);
     }
-    check('实验室已加载并启用了瓦片底图', !!(dbg && dbg.tiles), dbg ? JSON.stringify(dbg.tiles) : '没有 __viewDebug.tiles');
-    if (dbg && dbg.tiles) {
-      const t = dbg.tiles;
-      check('固定 zoom=3 / tileSize=175 / 单块 21.875',
-        t.zoom === 3 && t.tileSize === 175 && Math.abs(t.step - 21.875) < 1e-9,
-        `zoom=${t.zoom} tileSize=${t.tileSize} step=${t.step}`);
-      check('瓦片索引范围 = x0..7, y1..6', String(t.range) === '0,7,1,6', String(t.range));
-      check('三个楼层的目录都在', (t.dirs || []).length === 3, (t.dirs || []).join(', '));
-    }
+    check('实验室用的是平面图（不是卫星瓦片）', !!(dbg && dbg.plan && !dbg.tiles), JSON.stringify(dbg && dbg.plan));
 
-    // 图像元素：数量、落位、URL 能取到
-    const imgs = await ev(`(() => {
-      const q = document.querySelectorAll('.raster-base g[data-layer]');
-      const want = [...q].find(g => g.getAttribute('display') !== 'none');
-      if (!want) return null;
-      const list = [...want.querySelectorAll('image')];
-      return {
-        layer: want.getAttribute('data-layer'),
-        n: list.length,
-        boxes: list.slice(0, 3).map(im => [im.getAttribute('x'), im.getAttribute('y'), im.getAttribute('width'), im.getAttribute('height')]),
-        urls: list.map(im => im.getAttribute('href')),
-      };
+    // 全部地图过一遍：图真的加载出来了、撤离点落在平面图范围内（= 换算没错位）。
+    // 门槛 85%：中心区 15 个点里有 2 个是上游自带的坏坐标，离地图几百米
+    const planOf = (id) => ev(`(async () => {
+      await window.api.selectMap({ id: ${JSON.stringify(id)} });
+      const v = window.__view;
+      for (let i = 0; i < 60 && !(v.detail && v.detail.id === ${JSON.stringify(id)} && document.querySelector('.plan-base image')); i++) await new Promise((r) => setTimeout(r, 50));
+      const im = [...document.querySelectorAll('.plan-base image')].find((x) => x.getAttribute('display') !== 'none');
+      if (!im) return { error: '没有平面图' };
+      const loaded = await new Promise((r) => { const t = new Image(); t.onload = () => r(t.naturalWidth > 0); t.onerror = () => r(false); t.src = im.getAttribute('href'); });
+      const m = new DOMMatrix(v.plan.matrix).inverse();
+      const pts = [...(v.detail.extracts || []), ...(v.detail.transits || []), ...(v.detail.locks || [])].filter((e) => e.position)
+        .map((e) => { const p = v.proj.project(e.position.x, e.position.z); return m.transformPoint(new DOMPoint(p.x, p.y)); });
+      const on = pts.filter((p) => p.x >= 0 && p.y >= 0 && p.x <= v.plan.width && p.y <= v.plan.height).length;
+      return { loaded, on, total: pts.length, layer: im.getAttribute('data-layer') };
     })()`);
-    check('一层渲染出 48 张瓦片图（8×6）', imgs && imgs.n === 48, imgs ? `层=${imgs.layer} 数量=${imgs.n}` : '没有可见的瓦片层');
-    if (imgs) {
-      const b = imgs.boxes[0];
-      check('瓦片落位 = (x*step, y*step)，边长 step',
-        b && Math.abs(Number(b[0]) - 0) < 1e-9 && Math.abs(Number(b[1]) - 21.875) < 1e-9
-          && Math.abs(Number(b[2]) - 21.875) < 1e-9 && Math.abs(Number(b[3]) - 21.875) < 1e-9,
-        JSON.stringify(b));
-      const probe = await ev(`(async () => {
-        let ok = 0, bad = 0;
-        for (const u of ${JSON.stringify(imgs.urls)}) {
-          try { const r = await fetch(u); if (r.ok) ok++; else bad++; } catch { bad++; }
-        }
-        return { ok, bad };
-      })()`);
-      // 实验室一层有 16 个角是空的（CDN 上本来就没有），这里只要求"能取到的都取到了"
-      check('瓦片文件基本都能取到（缺的都是 CDN 本来就没有的空角）',
-        probe && probe.ok >= 40 && probe.bad <= 16, JSON.stringify(probe));
+    for (const m of maps || []) {
+      const got = await planOf(m.id);
+      check(`${m.name}：平面图加载成功且点位落在图上`, got && got.loaded && got.on >= got.total * 0.85, JSON.stringify(got));
     }
+    await planOf(labId);
+    await sleep(300);
 
     // 楼层下拉：默认"自动"，一层/二层/技术层都在里面
     const floors = await ev(`({
@@ -230,23 +208,23 @@ async function main() {
     })`);
     check('楼层是下拉框且默认"自动"',
       floors && floors.shown === true && floors.value === 'auto', JSON.stringify(floors));
-    check('楼层选项 = 自动/一层/二层/技术层',
-      floors && floors.opts.join(',') === '自动（按你所在高度）,一层,二层,技术层', (floors && floors.opts || []).join(','));
+    check('楼层选项 = 自动 + 地下1层/1层/2层',
+      floors && floors.opts.join(',') === '自动（按你所在高度）,地下1层,1层,2层', (floors && floors.opts || []).join(','));
 
     // 切到二层：一层的组要隐掉，二层的组要出来
     const floor = await ev(`(async () => {
       const sel = document.querySelector('#floor-select');
-      sel.value = 'Second Level';
+      sel.value = '2';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise(r => setTimeout(r, 200));
       const st = document.querySelector('#st-floor').textContent;
-      const gs = [...document.querySelectorAll('.raster-base g[data-layer]')];
+      const gs = [...document.querySelectorAll('.plan-base image')];
       return { st, gs: gs.map(g => [g.getAttribute('data-layer'), g.getAttribute('display')]) };
     })()`);
     check('选到二层后只显示二层', floors && floor && Array.isArray(floor.gs)
-      && floor.gs.find(([k]) => k === 'Second Level')?.[1] !== 'none'
-      && floor.gs.find(([k]) => k === '一层')?.[1] === 'none', JSON.stringify(floor && floor.gs));
-    check('状态栏楼层立刻跟着变（不等下一次广播）', floor && floor.st === '楼层: Second Level', floor && floor.st);
+      && floor.gs.find(([k]) => k === '2')?.[1] !== 'none'
+      && floor.gs.find(([k]) => k === '1')?.[1] === 'none', JSON.stringify(floor && floor.gs));
+    check('状态栏楼层立刻跟着变（不等下一次广播）', floor && floor.st === '楼层: 2层', floor && floor.st);
 
     // 手动选的层必须扛得住后续的状态广播（以前主进程那份一直是 auto，会把它按回去）
     await sleep(1500);
@@ -256,7 +234,7 @@ async function main() {
       state: (await window.api.getState()).floor,
     }))()`);
     check('手动选的层不会被下一次广播按回自动',
-      held && held.value === 'Second Level' && held.floor === 'Second Level' && held.state === 'Second Level',
+      held && held.value === '2' && held.floor === '2' && held.state === '2',
       JSON.stringify(held));
 
     // ---------------------------------------------------------------- 3) 截图（人工核对底图与标记是否对齐）
@@ -283,54 +261,32 @@ async function main() {
     console.log(`      · 全图截图 ${labShot}`);
     console.log(`      · 撤离点「${zoomShot}」特写 ${labZoomShot}`);
 
-    // 迷宫 + 破冰船也过一遍（只验证不报错、瓦片层建得出来）
-    for (const key of ['the-labyrinth', 'icebreaker']) {
-      const id = byKey(key).id;
-      await ev(`window.api.selectMap({ id: ${JSON.stringify(id)} })`);
-      let d2 = null;
-      for (let i = 0; i < 40; i++) {
-        d2 = await ev(`window.__viewDebug || null`);
-        if (d2 && d2.detailKey === key && d2.tiles) break;
-        await sleep(250);
-      }
-      check(`${key} 也能画出瓦片底图`, !!(d2 && d2.tiles),
-        d2 && d2.tiles ? `层数=${(d2.tiles.dirs || []).length} 范围=${d2.tiles.range}` : '没有瓦片');
-      if (key === 'the-labyrinth') { await sleep(300); console.log(`      · 迷宫截图 ${await shot('verify-labyrinth.png')}`); }
-      if (key === 'icebreaker') {
-        // 破冰船 16 层甲板：下拉里应当是 16 层（中文名，按高度从下到上）+ 一个"自动"
-        const pick = await ev(`[...document.querySelectorAll('#floor-select option')].map(o => o.textContent)`);
-        check('破冰船楼层下拉 = 自动 + 16 层甲板（中文名、按高度从下到上）',
-          Array.isArray(pick) && pick.length === 17 && pick[0].startsWith('自动')
-          && pick[1] === '控制室' && pick[2] === '轮机舱' && pick[16] === '舰桥顶' && pick.includes('医务室'),
-          (pick || []).join(' / '));
-        console.log(`      · 破冰船截图 ${await shot('verify-icebreaker.png')}`);
-      }
-    }
+    // 自动楼层：按高度切。工厂各层没写范围（全图），以前永远停在一层
+    const autoFloor = await ev(`(async () => {
+      const list = await window.api.listMaps();
+      await window.api.selectMap({ id: list.find((m) => m.key === 'factory').id });
+      const v = window.__view;
+      for (let i = 0; i < 60 && v.detail.key !== 'factory'; i++) await new Promise((r) => setTimeout(r, 50));
+      const at = (y) => { v.setPlayer({ x: 0, y, z: 0 }, [0, 0, 0, 1]); v.setFloor('auto');
+        return [...document.querySelectorAll('.plan-base image')].find((x) => x.getAttribute('display') !== 'none').getAttribute('data-layer'); };
+      const out = [at(-2), at(1), at(4), at(8)];
+      v.clearPlayer();
+      return out.join(',');
+    })()`);
+    check('自动楼层：工厂按高度切到 地下/1/2/3 层', autoFloor === '-1,1,2,3', autoFloor);
 
-    // 有 SVG 的图不能被瓦片逻辑带坏：切到海关，底图仍是 SVG，楼层下拉照旧
-    const customsId = byKey('customs').id;
-    await ev(`window.api.selectMap({ id: ${JSON.stringify(customsId)} })`);
-    let svgState = null;
-    for (let i = 0; i < 40; i++) {
-      svgState = await ev(`({
-        key: window.__viewDebug && window.__viewDebug.detailKey,
-        tiles: window.__viewDebug && window.__viewDebug.tiles,
-        svg: document.querySelectorAll('.world > svg').length,
-        shown: !document.querySelector('#floor-picker').classList.contains('hidden'),
-        value: document.querySelector('#floor-select').value,
-        opts: [...document.querySelectorAll('#floor-select option')].map(o => o.textContent),
-      })`);
-      if (svgState && svgState.key === 'customs' && svgState.svg >= 1) break;
-      await sleep(250);
-    }
-    check('海关仍走 SVG 底图（没被瓦片逻辑带坏）',
-      svgState && svgState.tiles === null && svgState.svg >= 1, JSON.stringify(svgState));
-    check('海关楼层下拉 = 自动/一层/二层/三层/四层/地下（默认自动）',
-      svgState && svgState.shown === true && svgState.value === 'auto'
-      && svgState.opts.join(',') === '自动（按你所在高度）,一层,二层,三层,四层,地下',
-      (svgState && svgState.opts || []).join(','));
+    await planOf(byKey('the-labyrinth').id);
+    await sleep(300);
+    console.log(`      · 迷宫截图 ${await shot('verify-labyrinth.png')}`);
+    await planOf(byKey('icebreaker').id);
+    await sleep(300);
+    const pick = await ev(`[...document.querySelectorAll('#floor-select option')].map(o => o.textContent)`);
+    check('破冰船楼层下拉 = 自动 + 14 层甲板（从下到上）',
+      Array.isArray(pick) && pick.length === 15 && pick[0].startsWith('自动') && pick[1] === '地下4层' && pick[14] === '10层',
+      (pick || []).join(' / '));
+    console.log(`      · 破冰船截图 ${await shot('verify-icebreaker.png')}`);
 
-    // 只有一层的图（迷宫/森林/灯塔）不该占着这块地方
+    // 只有一层的图（迷宫/码头）不该占着这块地方
     const labyId = byKey('the-labyrinth').id;
     await ev(`window.api.selectMap({ id: ${JSON.stringify(labyId)} })`);
     await sleep(900);

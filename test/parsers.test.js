@@ -65,6 +65,7 @@ test('全部已知图都能从真实日志行识别出 raidCode', () => {
   // bundle 名 -> rcid 名，取自真实日志统计
   const samples = {
     city_preset: 'city',
+    end_of_line_preset: 'end_of_line',
     customs_preset: 'bigmap',
     factory_day_preset: 'factory_day',
     factory_night_preset: 'factory_night',
@@ -95,6 +96,16 @@ test('rcid 兜底：bundle 名未知时靠 rcid 认图', () => {
   const unknown = parseLogLine('2026-09-18 21:00:00.000|1.1.5.1.47473|Info|application|scene preset path:maps/brand_new_map.bundle rcid:Brand_New.ScenesPreset.asset');
   assert.strictEqual(unknown.raidCode, null);
   assert.strictEqual(unknown.bundle, 'brand_new_map');
+});
+
+test('NetworkGameCreate 的地图名都能落到有底图的图上（含末路/码头/破冰船）', () => {
+  mapsData.load(DUMP);
+  for (const code of ['End_of_line', 'Terminal', 'Icebreaker', 'Sandbox_high', 'factory4_night']) {
+    const key = RAIDCODE_TO_MAPKEY[code];
+    assert.ok(key, `${code} 没有映射`);
+    const d = mapsData.getByKey(key);
+    assert.ok(d, `${code} -> ${key} 在地图数据里不存在`);
+  }
 });
 
 test('日志 NetworkGameCreate 解析', () => {

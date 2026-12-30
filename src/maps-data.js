@@ -7,8 +7,9 @@
  *            layers(楼层), extracts, transits, bosses, spawns, btrStops,
  *            locks, switches, hazards, lootContainers, lootLoose, stationaryWeapons, labels
  *
- * 底图有两种：早期图的 svgPath（矢量）与实验室/迷宫/破冰船的 tilePath（原站卫星图瓦片）。
- * 后者需要 data/tiles 下真的下过瓦片才算可用，见 src/tiles.js。
+ * 底图统一用 data/basemaps.json（中文 Wiki 的楼层平面图，见 tools/fetch-basemaps.js），
+ * 加载时挂到 detail.basemap。Wiki 还没有的图才退回站台底图：svgPath（矢量）或 tilePath
+ * （卫星图瓦片，需要 data/tiles 下真的下过，见 src/tiles.js）。
  *
  * 上游缺漏的点位补在 data/manual-extracts.json，加载时由 applyOverlay 合并（见下）。
  */
@@ -18,7 +19,7 @@ const { localTileDirs } = require('./tiles');
 
 const OVERLAY_FILE = 'manual-extracts.json';
 
-let DATA = null; // { maps, byId, byKey, tileDirs: Map<detailId, {...}>, manual: {applied, maps} }
+let DATA = null; // { maps, fetchedAt, byId, byKey, tileDirs: Map<detailId, {...}>, manual: {applied, maps} }
 
 /**
  * 合并人工补录点位（data/manual-extracts.json）。
@@ -66,6 +67,16 @@ function applyOverlay(maps, dataRoot, file = OVERLAY_FILE) {
   return stat;
 }
 
+/** 底图清单：{ 地图 id: {width,height,base,floors,toGame} }；没有或坏了就全部退回站台底图 */
+function loadBasemaps(dataRoot) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dataRoot, 'basemaps.json'), 'utf-8')).maps || {};
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('[maps-data] basemaps.json 读取失败，退回站台底图:', e.message);
+    return {};
+  }
+}
+
 function load(dumpPath, opts = {}) {
   const raw = JSON.parse(fs.readFileSync(dumpPath, 'utf-8'));
   const maps = raw.maps;
@@ -74,9 +85,11 @@ function load(dumpPath, opts = {}) {
   const byId = new Map();
   const byKey = new Map();
   const tileDirs = new Map();
+  const basemaps = loadBasemaps(dataRoot);
   for (const m of maps) {
     const detail = m.detail;
     if (!detail) continue;
+    if (basemaps[detail.id]) detail.basemap = basemaps[detail.id];
     byId.set(detail.id || m.id, detail);
     if (detail.key && !byKey.has(detail.key)) byKey.set(detail.key, detail);
     if (!byKey.has(m.id)) byKey.set(m.id, detail);
@@ -84,7 +97,7 @@ function load(dumpPath, opts = {}) {
     const td = localTileDirs(dataRoot, detail);
     if (td) tileDirs.set(detail.id || m.id, td);
   }
-  DATA = { maps, byId, byKey, tileDirs, manual };
+  DATA = { maps, byId, byKey, tileDirs, manual, fetchedAt: raw.fetchedAt || null };
   return DATA;
 }
 
@@ -127,7 +140,7 @@ function listMaps() {
         hasSvg: Boolean(d.svgPath && d.svgLayer),
         // 瓦片底图：远端 tilePath -> 本地 data/tiles 目录（渲染层直接拿去拼 app:// 地址）
         tiles,
-        hasBasemap: Boolean((d.svgPath && d.svgLayer) || tiles),
+        hasBasemap: Boolean(d.basemap || (d.svgPath && d.svgLayer) || tiles),
       };
     });
 }

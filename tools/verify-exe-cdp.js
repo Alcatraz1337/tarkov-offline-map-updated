@@ -214,59 +214,40 @@ function cdp(wsUrl, calls) {
     const afterOn = await evalJs(`({ title: document.getElementById('btn-mini').title, active: document.getElementById('btn-mini').classList.contains('active'), focused: document.activeElement && document.activeElement.id })`);
     console.log('[cdp] 重新打开后: 按钮=' + JSON.stringify(afterOn) + ' minimap targets=' + onTargets);
   }
-  // 5) 瓦片底图（实验室/迷宫/破冰船）：打包版里 data/tiles 有没有被正确打进 asar.unpacked、
+  // 5) 平面图底图：打包版里 data/basemaps 有没有被正确打进 asar.unpacked、
   //    app:// 能不能取到、楼层切不切得动。--tiles 会给出退出码，可直接当发版闸门用。
   if (WANT_TILES) {
     // evalJs 返回的是"每条命令的结果数组"，这里只发一条，取 [0]
     const ev1 = async (expr) => { const r = await evalJs(expr); return Array.isArray(r) ? r[0] : r; };
     const fails = [];
-    const cases = ['the-lab', 'the-labyrinth', 'icebreaker'];
+    const cases = ['the-lab', 'the-labyrinth', 'icebreaker', 'customs'];
     for (const key of cases) {
       const sel = await ev1(`(async () => {
         const list = await window.api.listMaps();
         const m = list.find((x) => x.key === ${JSON.stringify(key)});
         if (!m || !m.hasBasemap) return { error: '地图列表里没有底图' };
         await window.api.selectMap({ id: m.id });
-        return { layers: Object.keys(m.tiles || {}).length };
+        return { ok: true };
       })()`);
       if (sel && sel.__error) { fails.push(`${key}: ${sel.__error}`); continue; }
       if (!sel || sel.error) { fails.push(`${key}: ${(sel && sel.error) || 'selectMap 失败'}`); continue; }
       let t = null;
       for (let i = 0; i < 40; i++) {
-        t = await ev1(`window.__viewDebug && window.__viewDebug.detailKey === ${JSON.stringify(key)} ? window.__viewDebug.tiles : null`);
+        t = await ev1(`window.__viewDebug && window.__viewDebug.detailKey === ${JSON.stringify(key)} ? window.__viewDebug.plan : null`);
         if (t) break;
         await sleep(250);
       }
-      if (!t) { fails.push(`${key}: 没启用瓦片底图`); continue; }
+      if (!t) { fails.push(`${key}: 没启用平面图底图`); continue; }
       const probe = await ev1(`(async () => {
-        const gs = [...document.querySelectorAll('.raster-base g[data-layer]')];
-        const g = gs.find((x) => x.getAttribute('display') !== 'none');
-        if (!g) return { error: '没有可见的瓦片层' };
-        const list = [...g.querySelectorAll('image')];
-        let ok = 0, bad = 0;
-        for (const im of list) {
-          try { const r = await fetch(im.getAttribute('href')); if (r.ok) ok++; else bad++; } catch { bad++; }
-        }
-        return { layer: g.getAttribute('data-layer'), n: list.length, ok, bad,
-                 box: [list[0].getAttribute('x'), list[0].getAttribute('y'), list[0].getAttribute('width')] };
+        const im = [...document.querySelectorAll('.plan-base image')].find((x) => x.getAttribute('display') !== 'none');
+        if (!im) return { error: '没有可见的平面图' };
+        const r = await fetch(im.getAttribute('href'));
+        return { layer: im.getAttribute('data-layer'), ok: r.ok };
       })()`);
-      if (!probe || probe.__error) { fails.push(`${key}: ${(probe && probe.__error) || '探测失败'}`); continue; }
-      if (probe.error) { fails.push(`${key}: ${probe.error}`); continue; }
-      console.log(`[cdp] tiles ${key}: 层数=${sel.layers} zoom=${t.zoom} 当前层=${probe.layer} 图=${probe.n} 取到=${probe.ok} 缺=${probe.bad} 首块=${JSON.stringify(probe.box)}`);
-      if (probe.bad > 16) fails.push(`${key}: ${probe.bad} 张瓦片取不到`);
-      if (!probe.n) fails.push(`${key}: 当前层一张瓦片都没有`);
+      if (!probe || probe.__error || probe.error) { fails.push(`${key}: ${(probe && (probe.__error || probe.error)) || '探测失败'}`); continue; }
+      console.log(`[cdp] basemap ${key}: 层数=${t.floors.length} 当前层=${probe.layer} 取到=${probe.ok}`);
+      if (!probe.ok) fails.push(`${key}: 平面图文件取不到`);
     }
-    // 有 SVG 的图不能被瓦片逻辑带坏
-    await ev1(`(async () => {
-      const list = await window.api.listMaps();
-      const m = list.find((x) => x.key === 'customs');
-      await window.api.selectMap({ id: m.id });
-      return true;
-    })()`);
-    await sleep(1200);
-    const svgState = await ev1(`({ tiles: window.__viewDebug.tiles, svg: document.querySelectorAll('.world > svg').length })`);
-    console.log('[cdp] tiles customs(SVG): ' + JSON.stringify(svgState));
-    if (!svgState || svgState.tiles !== null || !(svgState.svg >= 1)) fails.push('海关的 SVG 底图被瓦片逻辑带坏了');
     console.log(fails.length ? `\nTILES-CHECK FAIL (${fails.length})\n  - ${fails.join('\n  - ')}` : '\nTILES-CHECK PASS');
     if (fails.length) process.exitCode = 1;
   }
