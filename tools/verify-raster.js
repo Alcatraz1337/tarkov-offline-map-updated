@@ -21,6 +21,7 @@ const { spawn } = require('child_process');
 const { buildArgs } = require('./lib/spawn-electron'); // 让步参数（受限宿主）+ 稳定参数
 const { mkTempDir } = require('./lib/suite'); // 隔离配置放工作区内（受限宿主 %TEMP% 不可写）
 
+const { writeShot } = require('./lib/suite');
 const ROOT = path.join(__dirname, '..');
 const ART = path.join(ROOT, 'test-artifacts');
 const arg = (n, d) => {
@@ -95,7 +96,7 @@ function makeProfile() {
 }
 
 async function main() {
-  const { userData } = makeProfile();
+  const { userData, shots } = makeProfile();
   const proc = spawn(require('electron'), buildArgs({ port: PORT }), {
     cwd: ROOT,
     env: { ...process.env, TAKOV_USER_DATA: userData },
@@ -297,6 +298,21 @@ async function main() {
     check('只有一层的地图把楼层下拉收起来', single && single.key === 'the-labyrinth' && single.hidden === true, JSON.stringify(single));
 
     // ---------------------------------------------------------------- 4) 设置页的小地图开关
+    // 截图定位不许重建标记、动画不许一直转（用户反馈：物资全开时按一次截图键就卡一下）
+    await ev(`window.api.selectMap({ id: ${JSON.stringify(byKey('streets-of-tarkov').id)} })`);
+    await sleep(1500);
+    writeShot(shots, { x: 88.7, z: 152 }); // 第一次定位会自动缩放，标记本来就要重画
+    await sleep(1200);
+    await ev(`(() => { const v = window.__view; window.__first = v.markerLayer.firstChild; window.__paints = 0;
+      new MutationObserver((l) => { window.__paints += l.length; }).observe(v.worldG, { attributes: true, attributeFilter: ['transform'] }); })()`);
+    writeShot(shots, { x: 120.2, z: 130 });
+    await sleep(1200);
+    const perf = await ev(`(() => { const v = window.__view; return { moved: Math.abs(v.player.x - 120.2) < 0.1,
+      kept: v.markerLayer.firstChild === window.__first, n: v.markerLayer.childElementCount, paints: window.__paints,
+      endless: document.getAnimations().filter((a) => a.effect.getTiming().iterations === Infinity).length }; })()`);
+    check('截图定位：上千个标记原样复用，整图只重画一次', perf && perf.moved && perf.kept && perf.n > 1000 && perf.paints === 1, JSON.stringify(perf));
+    check('没有一直转的动画（空闲时不占 CPU/显卡）', perf && perf.endless === 0, JSON.stringify(perf));
+
     await ev(`window.api.selectMap({ id: ${JSON.stringify(labId)} })`);
     await sleep(400);
     const before = await ev(`window.api.miniStatus()`);

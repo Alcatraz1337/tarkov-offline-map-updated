@@ -707,7 +707,7 @@ async function applyMainState(s) {
   state.room = pruneRoomToOnline(s.room);
   state.roomStatusPrev = statusNow;
   renderRoomStatus(state.room);
-  applyRoomView(state.room);
+  view.batch(() => applyRoomView(state.room));
 
   // 0b) 定时自动截图的真实状态（设置页提示行 + 状态栏）
   if (s.autoShotStatus !== undefined) state.autoShotStatus = s.autoShotStatus;
@@ -735,53 +735,57 @@ async function applyMainState(s) {
     $('#empty-hint').classList.add('show');
   }
 
-  // 2) 玩家位置（切图期间也能更新）
-  if (s.position && s.quaternion) {
-    const prev = view.player;
-    const isNewPos = !prev || Math.abs(prev.x - s.position.x) > 0.001 || Math.abs(prev.z - s.position.z) > 0.001;
-    // 「新的一次定位」以主进程 positionAt 为准：每处理一张新截图都会刷新它，
-    // 所以站着没动、坐标一样也算（和雷达共用同一套判定）。
-    const nextPosAt = (s.positionAt != null && Number.isFinite(Number(s.positionAt))) ? Number(s.positionAt) : null;
-    const isNewLocationEvent = isNewLocation(lastPosAt, nextPosAt, prev, s.position, true);
-    if (nextPosAt != null) lastPosAt = nextPosAt;
-    view.setPlayer(s.position, s.quaternion);
-    view.setTrail(s.trail);
-    // 自动居中开着时，拖动地图只是临时往旁边看；新的一次定位必须把跟随接回来，
-    // 否则界面显示「自动居中」开着、实际拖动一次之后就永远不再跟随（用户报的）。
-    // 标注模式例外：正在画的时候地图不能被定位拽走。
-    if (isNewLocationEvent && state.cfg.autoCenter !== false && !view.drawMode) {
-      view.setViewMode({ follow: true });
-      $('#btn-follow').classList.add('active');
-    }
-    // 最近撤离点指引（迷路核心）
-    const near = view.highlightNearestExtract(s.position.x, s.position.z);
-    $('#st-exfil').textContent = near ? `最近撤离: ${near.label} · ${Math.round(near.meters)}米` : '最近撤离: -';
-    if (isNewPos && autoZoom) {
-      // 定位自动缩放：以玩家为中心显示约 130m 跨度
-      const proj = view.getProjection();
-      if (proj) {
-        const p = proj.project(s.position.x, s.position.z);
-        const probe = proj.project(s.position.x + 65, s.position.z);
-        const probeZ = proj.project(s.position.x, s.position.z + 65);
-        const perMeterX = Math.hypot(probe.x - p.x, probe.y - p.y) / 65;
-        const perMeterZ = Math.hypot(probeZ.x - p.x, probeZ.y - p.y) / 65 || perMeterX;
-        const perMeter = Math.max(perMeterX, perMeterZ);
-        const w = $('#map-root').getBoundingClientRect().width || 1200;
-        if (perMeter > 0.0001) {
-          view.view.scale = Math.min(60, Math.max(0.01, (w / 130) / perMeter));
-          view.setViewport({ ...view.getViewport() });
+  view.batch(() => {
+    // 2) 玩家位置（切图期间也能更新）
+    if (s.position && s.quaternion) {
+      const prev = view.player;
+      const isNewPos = !prev || Math.abs(prev.x - s.position.x) > 0.001 || Math.abs(prev.z - s.position.z) > 0.001;
+      // 「新的一次定位」以主进程 positionAt 为准：每处理一张新截图都会刷新它，
+      // 所以站着没动、坐标一样也算（和雷达共用同一套判定）。
+      const nextPosAt = (s.positionAt != null && Number.isFinite(Number(s.positionAt))) ? Number(s.positionAt) : null;
+      const isNewLocationEvent = isNewLocation(lastPosAt, nextPosAt, prev, s.position, true);
+      if (nextPosAt != null) lastPosAt = nextPosAt;
+      view.setPlayer(s.position, s.quaternion);
+      view.setTrail(s.trail);
+      // 自动居中开着时，拖动地图只是临时往旁边看；新的一次定位必须把跟随接回来，
+      // 否则界面显示「自动居中」开着、实际拖动一次之后就永远不再跟随（用户报的）。
+      // 标注模式例外：正在画的时候地图不能被定位拽走。
+      if (isNewLocationEvent && state.cfg.autoCenter !== false && !view.drawMode) {
+        view.setViewMode({ follow: true });
+        $('#btn-follow').classList.add('active');
+      }
+      // 最近撤离点指引（迷路核心）
+      const near = view.highlightNearestExtract(s.position.x, s.position.z);
+      $('#st-exfil').textContent = near ? `最近撤离: ${near.label} · ${Math.round(near.meters)}米` : '最近撤离: -';
+      if (isNewPos && autoZoom) {
+        // 定位自动缩放：以玩家为中心显示约 130m 跨度
+        const proj = view.getProjection();
+        if (proj) {
+          const p = proj.project(s.position.x, s.position.z);
+          const probe = proj.project(s.position.x + 65, s.position.z);
+          const probeZ = proj.project(s.position.x, s.position.z + 65);
+          const perMeterX = Math.hypot(probe.x - p.x, probe.y - p.y) / 65;
+          const perMeterZ = Math.hypot(probeZ.x - p.x, probeZ.y - p.y) / 65 || perMeterX;
+          const perMeter = Math.max(perMeterX, perMeterZ);
+          const w = $('#map-root').getBoundingClientRect().width || 1200;
+          if (perMeter > 0.0001) {
+            const next = Math.min(60, Math.max(0.01, (w / 130) / perMeter));
+            // 每个位置算出来都差一点浮点误差：当成"缩放没变"，否则每次定位都要重建全部标记
+            if (Math.abs(next / view.view.scale - 1) > 1e-6) view.view.scale = next;
+            view.setViewport({ ...view.getViewport() });
+          }
         }
       }
+    } else if (view.player) {
+      // 新一局（进图日志清空了位置）：抹掉上一局的玩家点与轨迹，撤离指引也复位
+      view.clearPlayer();
+      $('#st-exfil').textContent = '最近撤离: -';
+      lastPosAt = null; // 下一张截图是新一轮的「第一次定位」
     }
-  } else if (view.player) {
-    // 新一局（进图日志清空了位置）：抹掉上一局的玩家点与轨迹，撤离指引也复位
-    view.clearPlayer();
-    $('#st-exfil').textContent = '最近撤离: -';
-    lastPosAt = null; // 下一张截图是新一轮的「第一次定位」
-  }
 
-  // 3) 楼层（默认"自动"：按玩家高度自己切；手动选过就一直是那个层，直到你说自动）
-  if (s.floor && state.cfg.autoFloor !== false) view.setFloor(s.floor);
+    // 3) 楼层（默认"自动"：按玩家高度自己切；手动选过就一直是那个层，直到你说自动）
+    if (s.floor && state.cfg.autoFloor !== false) view.setFloor(s.floor);
+  });
   syncFloorPicker();
   renderFloorStatus();
 

@@ -223,48 +223,50 @@ async function applyState(s) {
   // 队友已经退出房间 -> 他共享的标注/勾选也不该留在雷达上（服务端会保留他的数据，
   // 但"画不画"要按此刻在不在房间里算；他回来时同一份数据立刻又能画出来）
   const room = pruneRoomToOnline(s.room);
-  // 配置先落地（RADIUS_M 影响标准视野的缩放）
-  if (s.config) {
-    view.setMarkerToggles(s.config.markerToggles);
-    // 图例大类里"关掉文字"的：雷达上这一类只留图标（与主窗口共用同一份开关）
-    view.setLabelToggles(s.config.labelToggles);
-    // "表层显示全部标记"与主窗口一致：关掉后雷达也只画当前楼层的标记
-    view.setShowAllHeights(s.config.showAllMarkers !== false);
-    view.setMarkerScale(s.config.markerScale || 1);
-    view.setLabelScale(s.config.labelScale || 1);
-    miniFollowMainZoom = !!s.config.miniFollowMainZoom;
-    miniAutoFloor = s.config.miniAutoFloor !== false;
-    miniAnnosMode = normalizeMiniAnnoMode(s.config.miniAnnos);
-    // 任务点：同一份勾选状态 + 同一套透明度（主地图上什么样，雷达上就什么样）
-    const q = s.config.quests || {};
-    questCfg = {
-      checked: Array.isArray(q.checked) ? q.checked : [],
-      showKill: !!q.showKill,
-      peerQuests: (room && room.quests) || {},
-    };
-    view.setQuestOpacity(q.opacity ?? 0.25);
-    api.setMiniOpacity(s.config.miniOpacity ?? 0.9);
-    setClickThrough(!!s.config.miniClickThrough);
-    // 「显示半径(米)」在设置页里是即时生效的：半径变了要按新半径重新铺满圆盘，
-    // 否则拖完滑块得等到下一次定位才看得出来（而且窗口越大看得越多，数字就不准了）
-    const nextRadius = Number(s.config.miniRadius) || 55;
-    if (Math.abs(nextRadius - RADIUS_M) > 0.01) radiusDirty = true;
-    RADIUS_M = nextRadius;
-    miniAutoCenter = s.config.miniAutoCenter !== false;
-    // 「随角色朝向旋转」也即时生效：勾上/去掉立刻按新角度重画，不用等下一次定位
-    const nextRotate = !!s.config.miniRotate;
-    if (nextRotate !== miniRotate && view.player) {
-      miniRotate = nextRotate;
-      view.rotate = miniRotate;
-      if (miniAutoCenter) {
-        centerOnPlayer(false);
-      } else {
-        // 自动居中关着：只按新角度重画，视野中心不动
-        applyMiniRotation();
+  view.batch(() => {
+    // 配置先落地（RADIUS_M 影响标准视野的缩放）
+    if (s.config) {
+      view.setMarkerToggles(s.config.markerToggles);
+      // 图例大类里"关掉文字"的：雷达上这一类只留图标（与主窗口共用同一份开关）
+      view.setLabelToggles(s.config.labelToggles);
+      // "表层显示全部标记"与主窗口一致：关掉后雷达也只画当前楼层的标记
+      view.setShowAllHeights(s.config.showAllMarkers !== false);
+      view.setMarkerScale(s.config.markerScale || 1);
+      view.setLabelScale(s.config.labelScale || 1);
+      miniFollowMainZoom = !!s.config.miniFollowMainZoom;
+      miniAutoFloor = s.config.miniAutoFloor !== false;
+      miniAnnosMode = normalizeMiniAnnoMode(s.config.miniAnnos);
+      // 任务点：同一份勾选状态 + 同一套透明度（主地图上什么样，雷达上就什么样）
+      const q = s.config.quests || {};
+      questCfg = {
+        checked: Array.isArray(q.checked) ? q.checked : [],
+        showKill: !!q.showKill,
+        peerQuests: (room && room.quests) || {},
+      };
+      view.setQuestOpacity(q.opacity ?? 0.25);
+      api.setMiniOpacity(s.config.miniOpacity ?? 0.9);
+      setClickThrough(!!s.config.miniClickThrough);
+      // 「显示半径(米)」在设置页里是即时生效的：半径变了要按新半径重新铺满圆盘，
+      // 否则拖完滑块得等到下一次定位才看得出来（而且窗口越大看得越多，数字就不准了）
+      const nextRadius = Number(s.config.miniRadius) || 55;
+      if (Math.abs(nextRadius - RADIUS_M) > 0.01) radiusDirty = true;
+      RADIUS_M = nextRadius;
+      miniAutoCenter = s.config.miniAutoCenter !== false;
+      // 「随角色朝向旋转」也即时生效：勾上/去掉立刻按新角度重画，不用等下一次定位
+      const nextRotate = !!s.config.miniRotate;
+      if (nextRotate !== miniRotate && view.player) {
+        miniRotate = nextRotate;
+        view.rotate = miniRotate;
+        if (miniAutoCenter) {
+          centerOnPlayer(false);
+        } else {
+          // 自动居中关着：只按新角度重画，视野中心不动
+          applyMiniRotation();
+        }
       }
+      miniRotate = nextRotate;                         // 默认 false = 固定地图方向
     }
-    miniRotate = nextRotate;                         // 默认 false = 固定地图方向
-  }
+  });
   if (!detail || detail.id !== s.mapId) {
     detail = await getDetail(s.mapId);
     if (!detail) return;
@@ -286,63 +288,65 @@ async function applyState(s) {
   }
   // 勾选的任务点：换图或勾选变了才重算（与主窗口画的是同一批）
   await maybeSyncQuests(detail.id);
-  if (s.position && s.quaternion) {
-    view.rotate = miniRotate;
-    const prev = view.player;
-    const wasNull = !prev;
-    // 小地图的"居中/旋转"统一由这里决定：map-view 内部的 follow 会在 setPlayer 里
-    // **无视视野偏移**强行把玩家拉到圆心，那会把"定位后自动居中 = 关"这个开关架空
-    // （关了也照样每次都跳回玩家）。所以雷达里一律不靠它。
-    view.follow = false;
-    view.setPlayer(s.position, s.quaternion);
-    view.setTrail(s.trail);
-    // 新的一次定位 -> 回到"玩家在圆心"：把 Ctrl 拖动平移出来的视野偏移归零。
-    // 踩过的坑：偏移会一直留着，于是"拖动雷达之后再按截图键定位，玩家停在偏心位置不回中"
-    // （用户报的第 1 条）。平移只是临时往旁边看两眼，新的一次定位理应重新居中。
-    //
-    // 「新的一次定位」以主进程的 positionAt 为准：每处理一张新截图都会刷新它，
-    // 所以**站着没动、原地再按一次截图键**（坐标一模一样）也算，照样回中。
-    // 拖动窗口 / 切图例 / 改设置推的是同一份 positionAt，不会把刚平移出来的视野拉回去。
-    const nextPosAt = (s.positionAt != null && Number.isFinite(Number(s.positionAt))) ? Number(s.positionAt) : null;
-    if (isNewLocation(lastPositionAt, nextPosAt, prev, view.player, miniAutoCenter)) {
-      if (panOffset.x || panOffset.y) api.miniProbe({ ev: 'pan-reset-position' });
+  view.batch(() => {
+    if (s.position && s.quaternion) {
+      view.rotate = miniRotate;
+      const prev = view.player;
+      const wasNull = !prev;
+      // 小地图的"居中/旋转"统一由这里决定：map-view 内部的 follow 会在 setPlayer 里
+      // **无视视野偏移**强行把玩家拉到圆心，那会把"定位后自动居中 = 关"这个开关架空
+      // （关了也照样每次都跳回玩家）。所以雷达里一律不靠它。
+      view.follow = false;
+      view.setPlayer(s.position, s.quaternion);
+      view.setTrail(s.trail);
+      // 新的一次定位 -> 回到"玩家在圆心"：把 Ctrl 拖动平移出来的视野偏移归零。
+      // 踩过的坑：偏移会一直留着，于是"拖动雷达之后再按截图键定位，玩家停在偏心位置不回中"
+      // （用户报的第 1 条）。平移只是临时往旁边看两眼，新的一次定位理应重新居中。
+      //
+      // 「新的一次定位」以主进程的 positionAt 为准：每处理一张新截图都会刷新它，
+      // 所以**站着没动、原地再按一次截图键**（坐标一模一样）也算，照样回中。
+      // 拖动窗口 / 切图例 / 改设置推的是同一份 positionAt，不会把刚平移出来的视野拉回去。
+      const nextPosAt = (s.positionAt != null && Number.isFinite(Number(s.positionAt))) ? Number(s.positionAt) : null;
+      if (isNewLocation(lastPositionAt, nextPosAt, prev, view.player, miniAutoCenter)) {
+        if (panOffset.x || panOffset.y) api.miniProbe({ ev: 'pan-reset-position' });
+        panOffset.x = 0;
+        panOffset.y = 0;
+      }
+      if (nextPosAt != null) lastPositionAt = nextPosAt;
+      // 自动居中：关掉后只更新玩家点/轨迹，不再把视野拉回玩家（配合手动缩放查看周边）
+      if (miniAutoCenter || wasNull) {
+        centerOnPlayer(wasNull || radiusDirty);
+      } else {
+        if (radiusDirty) refitRadius();
+        applyMiniRotation(); // 视野不动，但"随朝向旋转"仍要跟着转
+      }
+      radiusDirty = false;
+    } else if (view.player) {
+      // 新一局（进图日志已清空位置）：抹掉上一局的玩家点与轨迹，视野回退到"还没定位"的状态
+      view.clearPlayer();
       panOffset.x = 0;
       panOffset.y = 0;
+      lastPositionAt = null; // 下一张截图会是新一轮"第一次定位"
+      radiusDirty = false;
+      centerOnMap();
+    } else if (radiusDirty) {
+      // 还没定位过：半径改了也要立刻反映到"地图中心的标准视野"上
+      radiusDirty = false;
+      centerOnMap();
     }
-    if (nextPosAt != null) lastPositionAt = nextPosAt;
-    // 自动居中：关掉后只更新玩家点/轨迹，不再把视野拉回玩家（配合手动缩放查看周边）
-    if (miniAutoCenter || wasNull) {
-      centerOnPlayer(wasNull || radiusDirty);
-    } else {
-      if (radiusDirty) refitRadius();
-      applyMiniRotation(); // 视野不动，但"随朝向旋转"仍要跟着转
-    }
-    radiusDirty = false;
-  } else if (view.player) {
-    // 新一局（进图日志已清空位置）：抹掉上一局的玩家点与轨迹，视野回退到"还没定位"的状态
-    view.clearPlayer();
-    panOffset.x = 0;
-    panOffset.y = 0;
-    lastPositionAt = null; // 下一张截图会是新一轮"第一次定位"
-    radiusDirty = false;
-    centerOnMap();
-  } else if (radiusDirty) {
-    // 还没定位过：半径改了也要立刻反映到"地图中心的标准视野"上
-    radiusDirty = false;
-    centerOnMap();
-  }
-  // 楼层：默认按玩家高度自动切层；关掉后固定在地图基础层
-  // （基础层用 view.baseLayer：SVG 图是 detail.svgLayer，瓦片图是它的第一层）
-  if (miniAutoFloor) view.setFloor('auto');
-  else view.setFloor(view.baseLayer || (detail && detail.svgLayer) || 'auto');
-  // 房间成员：雷达上也画队友（离得近的时候比主窗口更有用）
+    // 楼层：默认按玩家高度自动切层；关掉后固定在地图基础层
+    // （基础层用 view.baseLayer：SVG 图是 detail.svgLayer，瓦片图是它的第一层）
+    if (miniAutoFloor) view.setFloor('auto');
+    else view.setFloor(view.baseLayer || (detail && detail.svgLayer) || 'auto');
+    // 房间成员：雷达上也画队友（离得近的时候比主窗口更有用）
+    if (room) view.setPeers(Array.isArray(room.peers) ? room.peers : []);
+    else view.setPeers([]);
+  });
+
   const myId = room && room.self ? room.self.id : null;
   const peerAnnos = room && Array.isArray((room.annos || {})[detail.id])
     ? room.annos[detail.id].filter((a) => a && a.owner !== myId)
     : [];
-  if (room) view.setPeers(Array.isArray(room.peers) ? room.peers : []);
-  else view.setPeers([]);
-
   // 标注（我画的 + 队友的）：换图或"主进程说标注变了"时重取一次
   const annosChanged = s.annosAt != null && s.annosAt !== lastAnnosAt;
   if (myAnnosMapId !== detail.id || annosChanged) {
@@ -360,8 +364,10 @@ async function applyState(s) {
     }
   }
   const split = filterAnnosForMini(miniAnnosMode, myAnnos, peerAnnos);
-  view.setAnnotations(split.mine);
-  view.setPeerAnnos(split.peers);
+  view.batch(() => {
+    view.setAnnotations(split.mine);
+    view.setPeerAnnos(split.peers);
+  });
 }
 
 api.onState((s) => applyState(s));

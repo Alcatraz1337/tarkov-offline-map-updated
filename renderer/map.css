@@ -114,7 +114,8 @@ button.toggle.warn { border-color: var(--yellow); color: var(--yellow); }
 .peer-trail { pointer-events: none; }
 .peer-anno { pointer-events: none; }
 .legend-when { color: var(--muted); font-size: 11px; }
-.player-pulse { animation: pulse 1.6s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+/* 只在新定位后闪 3 下：一直闪会让整张图不停重绘，空闲时也占着 CPU/显卡 */
+.player-pulse { animation: pulse 1.6s ease-out 3; transform-origin: center; transform-box: fill-box; }
 @keyframes pulse { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(2.2); opacity: 0; } }
 
 #empty-hint {
@@ -234,7 +235,7 @@ body.quest-open .info-card { left: 332px; }
   color: #fbbf24; padding: 5px 12px; border-radius: 999px; font-size: 12px;
 }
 .measure-tip.hidden { display: none; }
-.exfil-ring { animation: exfilPulse 1.4s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+.exfil-ring { animation: exfilPulse 1.4s ease-out 3; transform-origin: center; transform-box: fill-box; }
 @keyframes exfilPulse { 0% { transform: scale(0.7); opacity: 1; } 100% { transform: scale(1.8); opacity: 0; } }
 
 /* ---------- 图例面板 ---------- */

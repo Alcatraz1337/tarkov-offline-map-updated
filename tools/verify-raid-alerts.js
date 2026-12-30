@@ -145,6 +145,12 @@ const line = (msg, level = 'Info') => `${stamp()}|1.1.5.1.47510|${level}|applica
     if (!mapWs) throw new Error(`客户端没起来（端口 ${PORT}）；输出：\n${tail.join('').slice(-1200)}`);
     const ev = (expr) => cdp(mapWs, [['Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }]]).then((r) => r[0]);
 
+    // 等页面真的初始化完再挂监听：窗口刚冒出来时挂的会随页面加载一起丢掉，后面就全是 kinds=[]
+    for (let i = 0; i < 80; i++) {
+      if (await ev(`document.querySelectorAll('#map-select option').length > 1`).catch(() => false) === true) break;
+      await sleep(250);
+    }
+
     // 在渲染层记录主进程广播的每一次提示音（就是"该不该响"的权威信号）。
     // 按 at 去重：渲染层也是按 at 去重后响一次，所以"不同 at 的条数" = 真正响了几次。
     await ev(`(() => {

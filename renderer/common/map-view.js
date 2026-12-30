@@ -850,6 +850,7 @@ export class MapView {
 
   /** 载入某张图的标注（世界坐标） */
   setAnnotations(list) {
+    if (!this._annoDraft && this.annos?.length === list?.length && this.annos?.every((a, i) => a === list[i])) return;
     // 老数据可能没有 id（id 是房间联机时加的）：这里补上，之后就能同步/删除
     this.annos = (Array.isArray(list) ? list : []).map((s) => (s && s.id ? s : { ...s, id: makeAnnoId() }));
     this._annoDraft = null;
@@ -859,12 +860,14 @@ export class MapView {
   // ------------------------------------------------------------------ 房间成员
   /** 房间里的队友 [{id,nick,map,mapName,pos,at}]（只有同图且有定位的会画出来） */
   setPeers(list) {
+    if (!this.peers?.length && !list?.length) return;
     this.peers = Array.isArray(list) ? list : [];
     this.#renderOverlay();
   }
 
   /** 当前地图上**别人**画的标注（带 owner，用来按人开关） */
   setPeerAnnos(list) {
+    if (!this.peerAnnos?.length && !list?.length) return;
     this.peerAnnos = Array.isArray(list) ? list : [];
     this.#renderOverlay();
   }
@@ -1448,7 +1451,7 @@ export class MapView {
       const defaults = {};
       for (const key of Object.keys(MARKER_GROUPS)) defaults[key] = true;
       this.markerToggles = defaults;
-    }
+    } else if (sameEntries(this.markerToggles, toggles)) return; // 没变就别重建上千个标记
     this.markerToggles = { ...this.markerToggles, ...toggles };
     this.#renderOverlay();
   }
@@ -1460,6 +1463,7 @@ export class MapView {
    * 主窗口写完配置后由主进程广播，雷达读同一份 —— 两个窗口永远一致。
    */
   setLabelToggles(toggles) {
+    if (this.labelToggles && sameEntries(this.labelToggles, toggles)) return;
     this.labelToggles = { ...(this.labelToggles || {}), ...(toggles || {}) };
     this.#renderOverlay();
   }
@@ -1470,6 +1474,7 @@ export class MapView {
   }
 
   setShowAllHeights(v) {
+    if (this.showAllHeights === (v !== false)) return;
     this.showAllHeights = v !== false;
     this.#renderOverlay();
   }
@@ -1661,8 +1666,28 @@ export class MapView {
   }
 
   // ------------------------------------------------------------------ Render
+  /**
+   * 把一串更新合并成一次重画（只能包同步代码）。
+   * 一次截图定位要依次更新玩家 / 轨迹 / 撤离指引 / 缩放 / 楼层，每步各画一遍就是十来次整图重画，
+   * 游戏里表现为"按一次截图键卡一下"；这里先记账，最后只画一次。
+   */
+  batch(fn) {
+    if (this._batch) return fn();
+    const todo = this._batch = {};
+    try {
+      return fn();
+    } finally {
+      this._batch = null;
+      if (todo.transform) this.#renderTransform();
+      if (todo.overlay) this.#renderOverlay();
+      if (todo.emit) this.#emitView();
+    }
+  }
+
   #renderTransform() {
+    if (this._batch) { this._batch.transform = true; return; }
     const r = this.el.getBoundingClientRect();
+    this._shown = { ...this.view };
     (window.__rects = window.__rects || []).push([Math.round(r.width), Math.round(r.height), Math.round(this.view.scale * 100) / 100]);
     if (window.__rects.length > 8) window.__rects.shift();
     this.svg.setAttribute('viewBox', `0 0 ${r.width || 100} ${r.height || 100}`);
@@ -1701,7 +1726,16 @@ export class MapView {
     this.markerLayer = document.createElementNS(ns, 'g');
     this.markerLayer.setAttribute('class', 'marker-layer');
     this.overlaySvg.appendChild(this.markerLayer);
+    this.ringLayer = document.createElementNS(ns, 'g');
+    this.overlaySvg.appendChild(this.ringLayer);
+    // 玩家的脉冲圈必须在标记**上面**：动画压在上千个标记底下时，浏览器要把标记全部重新分层，
+    // 动画开始和结束各卡三四百毫秒
+    this.pulseLayer = document.createElementNS(ns, 'g');
+    this.pulseLayer.style.pointerEvents = 'none';
+    this.overlaySvg.appendChild(this.pulseLayer);
     this._drawn = null;
+    this._ringFor = null;
+    this._playerAt = null;
   }
 
   /**
@@ -1711,11 +1745,13 @@ export class MapView {
    *        缩放时标记先按比例放缩，停手后再精确重画。
    */
   #renderOverlay({ viewOnly = false } = {}) {
+    if (this._batch) { this._batch.overlay = true; return; }
     if (!this.detail) return;
     this._size = this.el.getBoundingClientRect();
     try {
       this.#renderShapes();
       if (!this.#moveMarkers(viewOnly)) this.#renderMarkers();
+      this.#renderExfilRing();
       this.#renderMeasure();
     } finally {
       this._size = null;
@@ -1736,7 +1772,7 @@ export class MapView {
     return [
       this.markerCache, this.iconSet, this.markerToggles, this.labelToggles,
       this.showAllHeights ? null : this.#resolveFloorLayer(),
-      this.nearestExfil, this.markerScale, this.labelScale, this.refScale,
+      this.markerScale, this.labelScale, this.refScale,
     ];
   }
 
@@ -1782,16 +1818,21 @@ export class MapView {
       if (this.player && this.proj && !this.#off('player')) {
         const p = this.proj.project(this.player.x, this.player.z);
         const s = this.#worldToScreen(p.x, p.y);
-        const size = this.mini ? 20 : 18;
         const rot = this.heading ? this.heading.screenAngleDeg : 0;
-        this.playerEl.innerHTML = `
-          <g transform="translate(${s.x} ${s.y})">
-            <circle r="${size * 0.7}" fill="rgba(34,211,238,0.25)" class="player-pulse"></circle>
+        // 只有真的换了位置/朝向才重建（重建会重播脉冲动画）；平移缩放只挪位置
+        const at = `${this.player.x},${this.player.z},${rot}`;
+        if (this._playerAt !== at || !this.playerEl.firstChild) {
+          this._playerAt = at;
+          const size = this.mini ? 20 : 18;
+          this.playerEl.innerHTML = `
             <g transform="rotate(${rot})">
               <path d="M${size} 0 L${-size * 0.6} ${-size * 0.6} L${-size * 0.3} 0 L${-size * 0.6} ${size * 0.6} Z"
                     fill="#22d3ee" stroke="#0b0e13" stroke-width="1.5"></path>
-            </g>
-          </g>`;
+            </g>`;
+          this.pulseLayer.innerHTML = `<circle r="${size * 0.7}" fill="rgba(34,211,238,0.25)" class="player-pulse"></circle>`;
+        }
+        this.playerEl.setAttribute('transform', `translate(${s.x} ${s.y})`);
+        this.pulseLayer.setAttribute('transform', `translate(${s.x} ${s.y})`);
         // 轨迹
         const pts = this.trail.map((t) => {
           const q = this.proj.project(t.x, t.z);
@@ -1804,6 +1845,7 @@ export class MapView {
       } else {
         // 没有玩家（新一局还没定位 / 刚清空）：连同轨迹一起抹掉，别留上一局的残影
         this.playerEl.innerHTML = '';
+        this.pulseLayer.innerHTML = '';
         this.trailEl.setAttribute('points', '');
       }
     }
@@ -1827,7 +1869,7 @@ export class MapView {
       const s = this.#worldToScreen(px.x, px.y);
       const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       el.setAttribute('transform', `translate(${s.x} ${s.y})`);
-      const item = { el, p: px, s, poly: null };
+      const item = { el, m, p: px, s, poly: null };
       items.push(item);
       // 撤离点区域轮廓
       if (m.outline && m.group.startsWith('extract')) {
@@ -1865,16 +1907,7 @@ export class MapView {
         img.setAttribute('preserveAspectRatio', 'xMidYMid meet');
         el.appendChild(img);
         if (label) el.appendChild(labelPill(label, iconSize, fs));
-        // 最近撤离点高亮圈
-        if (this.nearestExfil && m === this.nearestExfil) {
-          const ring = document.createElementNS(ns(), 'circle');
-          ring.setAttribute('r', String(iconSize / 2 + 5));
-          ring.setAttribute('fill', 'none');
-          ring.setAttribute('stroke', '#fef08a');
-          ring.setAttribute('stroke-width', '2');
-          ring.setAttribute('class', 'exfil-ring');
-          el.appendChild(ring);
-        }
+        item.ringR = iconSize / 2 + 5; // 最近撤离点高亮圈的半径（见 #renderExfilRing）
       } else if (m.group === 'label') {
         // 地名：白色内色 + 深色外框（paint-order: stroke = 先描边再填充，
         // 描边不会侵蚀字形，笔画交界处平滑），大小随缩放与"地名文字大小"设置
@@ -1923,6 +1956,26 @@ export class MapView {
     this._drawn = { cx, cy, scale, rot, width, height, builtScale: scale, sizeFactor: sf, items, inputs: this.#markerInputs() };
   }
 
+  /** 最近撤离点高亮圈：单独一层，换了最近撤离点时不必重建全部标记 */
+  #renderExfilRing() {
+    const near = this.nearestExfil;
+    const it = near && this._drawn ? this._drawn.items.find((x) => x.m === near && x.ringR) : null;
+    if (!it) { this.ringLayer.replaceChildren(); this._ringFor = null; return; }
+    if (this._ringFor !== near) {
+      this._ringFor = near;
+      const ring = document.createElementNS(ns(), 'circle');
+      ring.setAttribute('fill', 'none');
+      ring.setAttribute('stroke', '#fef08a');
+      ring.setAttribute('stroke-width', '2');
+      ring.setAttribute('class', 'exfil-ring');
+      ring.style.pointerEvents = 'none';
+      this.ringLayer.replaceChildren(ring);
+    }
+    const s = this.#worldToScreen(it.p.x, it.p.y);
+    this.ringLayer.setAttribute('transform', `translate(${s.x} ${s.y})`);
+    this.ringLayer.firstChild.setAttribute('r', String(it.ringR));
+  }
+
   /** 尺子测距覆盖层 */
   #renderMeasure() {
     const g = this.overlaySvg.querySelector('#measure-layer');
@@ -1968,17 +2021,22 @@ export class MapView {
   }
 
   setMarkerScale(v) {
-    this.markerScale = v > 0 ? v : 1;
+    const next = v > 0 ? v : 1;
+    if (this.markerScale === next) return;
+    this.markerScale = next;
     this.#renderOverlay();
   }
 
   /** 地名文字大小（设置项） */
   setLabelScale(v) {
-    this.labelScale = v > 0 ? v : 1;
+    const next = v > 0 ? v : 1;
+    if (this.labelScale === next) return;
+    this.labelScale = next;
     this.#renderOverlay();
   }
 
   setNearestExfil(m) {
+    if (this.nearestExfil === (m || null)) return;
     this.nearestExfil = m || null;
     this.#renderOverlay();
   }
@@ -2363,6 +2421,8 @@ export class MapView {
   setViewport(vp) {
     if (!vp) return;
     this.view.cx = vp.cx; this.view.cy = vp.cy; this.view.scale = vp.scale; this.view.rot = vp.rot || 0;
+    // 屏幕上已经是这个视野了（主窗口同步过来的多半没变）
+    if (['cx', 'cy', 'scale', 'rot'].every((k) => this._shown?.[k] === this.view[k])) return;
     this.#renderTransform();
     this.#renderOverlay();
   }
@@ -2386,6 +2446,7 @@ export class MapView {
   }
 
   #emitView() {
+    if (this._batch) { this._batch.emit = true; return; }
     if (this.onViewChange) this.onViewChange(this.getViewport());
   }
 
@@ -2734,4 +2795,9 @@ function headingScreenAngle(detail, yawDeg, proj) {
   const p = proj || makeProjection(detail);
   const a = p.project(0, 0), b = p.project(dx, dz);
   return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+}
+
+/** patch 里的每一项是否都已经是 base 里的值 */
+function sameEntries(base, patch) {
+  return Object.entries(patch || {}).every(([k, v]) => base[k] === v);
 }

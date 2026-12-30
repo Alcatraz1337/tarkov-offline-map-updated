@@ -409,8 +409,8 @@ async function main() {
       const svg = root.querySelector('.mapstage-svg');
       const world = root.querySelector('.world');
       const pl = window.__view && window.__view.playerEl;
-      // 玩家箭头的 translate 在内层 g 上（playerEl 本身没有 transform）
-      const pg = pl && pl.querySelector('g[transform]');
+      // 玩家箭头的 translate 在 playerEl 上
+      const pg = pl;
       const m = pg && /translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(pg.getAttribute('transform') || '');
       const legend = document.querySelector('#legend-panel').getBoundingClientRect();
       const work = document.querySelector('#workarea').getBoundingClientRect();
