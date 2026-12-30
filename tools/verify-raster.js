@@ -308,7 +308,7 @@ async function main() {
     writeShot(shots, { x: 120.2, z: 130 });
     await sleep(1200);
     const perf = await ev(`(() => { const v = window.__view; return { moved: Math.abs(v.player.x - 120.2) < 0.1,
-      kept: v.markerLayer.firstChild === window.__first, n: v.markerLayer.childElementCount, paints: window.__paints,
+      kept: v.markerLayer.firstChild === window.__first, n: v.markerLayer.querySelectorAll('.map-marker').length, paints: window.__paints,
       endless: document.getAnimations().filter((a) => a.effect.getTiming().iterations === Infinity).length }; })()`);
     check('截图定位：上千个标记原样复用，整图只重画一次', perf && perf.moved && perf.kept && perf.n > 1000 && perf.paints === 1, JSON.stringify(perf));
     check('没有一直转的动画（空闲时不占 CPU/显卡）', perf && perf.endless === 0, JSON.stringify(perf));

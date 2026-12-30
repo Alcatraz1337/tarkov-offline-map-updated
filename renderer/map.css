@@ -612,3 +612,5 @@ dialog::backdrop { background: rgba(0,0,0,0.5); }
 .info-card .muted { color: var(--muted); font-size: 10.5px; }
 .info-card .quest-obj-list { margin-top: 4px; }
 
+/* 其它楼层的标记淡化。逐个图形设透明度：给整组设的话每次重画都要多合成一整张图，截图定位慢 3 倍 */
+.off-floor :is(image, rect, text, circle, polygon) { opacity: 0.3; }

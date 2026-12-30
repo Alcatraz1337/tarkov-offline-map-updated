@@ -9,6 +9,7 @@
  * - 房间成员（v2.0）：队友的位置/朝向/轨迹 + 他们画的标注
  * 纯渲染层，无 NodeAPI（通过 preload 暴露的 window.api 通信）
  */
+import { floorAt, floorsOf } from './floors.js';
 import { peerColor, peerInitial, peerLabel, relTime, staleLevel, peerLegendLabel } from './room.js';
 
 export const MARKER_COLORS = {
@@ -278,7 +279,7 @@ export class MapView {
     this.rotate = false;         // 随角色朝向旋转（false = 固定地图方向，默认）
     this.markerToggles = null;   // 由 setMarkerToggles 初始化（全部默认开启）
     this.labelToggles = null;    // 图例大类 -> 是否在地图上写字（见 setLabelToggles；缺省全写）
-    this.showAllHeights = true;  // 表层显示全部标记
+    this.showAllHeights = true;  // 其它楼层的标记：true = 淡化显示，false = 不显示
     this.layers = [];            // 可选楼层 [{name, svgLayer, extents}]
     this.baseLayer = null;
     this.floors = [];            // 顶栏楼层按钮用（SVG 与瓦片底图统一成一份）
@@ -769,27 +770,9 @@ export class MapView {
     if (this.floor !== 'auto' && this.floor) return this.floor;
     // 自动楼层：根据玩家高度与 extents 判定
     if (this.player) {
-      const p = this.player;
-      for (const l of this.layers) {
-        for (const ext of l.extents) {
-          const [lo, hi] = ext.height;
-          if (p.y < lo || p.y > hi) continue;
-          if (this.#inExtent(ext, p.x, p.z)) return l.svgLayer;
-        }
-      }
+      return floorAt(this.layers.map((l) => ({ key: l.svgLayer, extents: l.extents })), this.baseLayer, this.player.x, this.player.y, this.player.z);
     }
     return this.baseLayer;
-  }
-
-  #inExtent(ext, x, z) {
-    if (!ext.bounds) return true; // 没写范围 = 全图（工厂、破冰船各层只按高度分）
-    for (const rect of ext.bounds) {
-      const [x1, z1] = rect[0], [x2, z2] = rect[1];
-      const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
-      const minZ = Math.min(z1, z2), maxZ = Math.max(z1, z2);
-      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) return true;
-    }
-    return false;
   }
 
   // ------------------------------------------------------------------ Players & markers
@@ -1351,7 +1334,6 @@ export class MapView {
     const showZones = !this.#off('quest:zone');
     const showSpots = !this.#off('quest:spot');
     const op = this.questOpacity;
-    const py = this.player ? this.player.y : null;
     // 雷达：圆盘外的任务区域/刷新点不画（透明小窗最怕无谓的 DOM；主窗口 cullR=0，不裁）
     const cullR = this.#miniDiscRadius();
     const frag = document.createDocumentFragment();
@@ -1364,8 +1346,8 @@ export class MapView {
       // 鼠标悬停能看到"是谁勾选的"（自己 + 队友，合并显示时都列出来）
       const ownerTip = item.ownersText ? `（${item.ownersText} 勾选）` : '';
       for (const z of showZones ? item.zones || [] : []) {
-        // 不在当前楼层的区域淡化（有定位时才有意义）——不隐藏，因为有些区域跨层
-        const offFloor = py != null && z.top != null && z.bottom != null && (z.top < py - 1.5 || z.bottom > py + 1.5);
+        // 不在当前楼层的区域淡化——不隐藏，因为有些区域跨层
+        const offFloor = this.#offFloor(z);
         const pc = this.proj.project(z.x, z.z);
         // 地点标记（小框）在圆盘内才画；区域另按"整块包围盒是否压到圆盘"判定
         let boxNear = cullR <= 0 || Math.hypot(pc.x - this.view.cx, pc.y - this.view.cy) <= cullR + QUEST_BOX;
@@ -1433,6 +1415,7 @@ export class MapView {
         c.setAttribute('stroke', color);
         c.setAttribute('stroke-width', '1.8');
         c.setAttribute('stroke-dasharray', '4 3');
+        if (this.#offFloor(sp)) c.setAttribute('opacity', '0.35');
         c.setAttribute('class', 'quest-spot');
         c.style.cursor = 'pointer';
         c.appendChild(titleNode(`${item.label || '任务'}${ownerTip} · 任务物品可能刷在这里（点击看详情）`));
@@ -1771,7 +1754,7 @@ export class MapView {
   #markerInputs() {
     return [
       this.markerCache, this.iconSet, this.markerToggles, this.labelToggles,
-      this.showAllHeights ? null : this.#resolveFloorLayer(),
+      this.showAllHeights, this.#resolveFloorLayer(),
       this.markerScale, this.labelScale, this.refScale,
     ];
   }
@@ -1857,6 +1840,10 @@ export class MapView {
     const markers = this.#visibleMarkers();
     const items = [];
     const frag = document.createDocumentFragment();
+    const dim = document.createElementNS(ns(), 'g'); // 其它楼层的标记：整组淡化，垫在最下面
+    dim.setAttribute('class', 'off-floor');
+    frag.appendChild(dim);
+    const exits = document.createDocumentFragment(); // 撤离点/转移点最后插入：画在物资之上，不被盖住
     // 标记大小（复刻原站逻辑：屏幕尺寸恒定≈24px/文字12px，乘以用户"标记大小"设置，
     // 并随缩放轻微增长；下限保证整图视图仍可辨识）
     const sf = this.#markerSizeFactor();
@@ -1883,6 +1870,7 @@ export class MapView {
         poly.setAttribute('fill', m.color);
         poly.setAttribute('fill-opacity', '0.12');
         poly.setAttribute('stroke', m.color);
+        poly.style.pointerEvents = 'none'; // 区域盖在别的标记上面，不能挡住点击
         poly.setAttribute('stroke-width', this.mini ? '1' : String(1.5 / this.view.scale));
         poly.setAttribute('transform', `translate(${-s.x} ${-s.y})`);
         el.appendChild(poly);
@@ -1947,8 +1935,9 @@ export class MapView {
         e.stopPropagation();
         this.onMarkerClick && this.onMarkerClick(m);
       });
-      frag.appendChild(el);
+      (m._off ? dim : m.group.startsWith('extract') || m.group === 'transit' ? exits : frag).appendChild(el);
     }
+    frag.appendChild(exits);
     this.markerLayer.removeAttribute('transform');
     this.markerLayer.replaceChildren(frag);
     const { cx, cy, scale, rot } = this.view;
@@ -2068,7 +2057,9 @@ export class MapView {
     let picks = [];
     for (const m of this.markerCache) {
       if (this.markerToggles && this.markerToggles[m.group] === false) continue;
-      if (!this.showAllHeights && !this.#heightInCurrentFloor(m.y)) continue;
+      // 其它楼层：地名不画（楼层名叠在一起没法看），图标淡化；关掉"显示其他楼层"则都不画
+      m._off = this.#offFloor(m);
+      if (m._off && (m.group === 'label' || !this.showAllHeights)) continue;
       if (cullR > 0) {
         const p = this.proj.project(m.x, m.z);
         const d = Math.hypot(p.x - ccx, p.y - ccy);
@@ -2106,18 +2097,10 @@ export class MapView {
     return Math.hypot(nx - this.view.cx, ny - this.view.cy) <= R;
   }
 
-  #heightInCurrentFloor(h) {
-    const target = this.#resolveFloorLayer();
-    if (!target) return true;
-    for (const l of this.layers) {
-      if (l.svgLayer !== target && l.svgLayer !== this.baseLayer) continue;
-      if (!l.extents || l.extents.length === 0) return true;
-      for (const ext of l.extents) {
-        const [lo, hi] = ext.height;
-        if (h >= lo - 0.5 && h <= hi + 0.5) return true;
-      }
-    }
-    return false;
+  /** 点位不在当前楼层？没有分层的图一律算在 */
+  #offFloor(p) {
+    if (this.floors.length < 2) return false;
+    return !floorsOf(this.floors, this.baseLayer, p).has(this.#resolveFloorLayer());
   }
 
   /** 构建当前地图的标记列表（含分组/坐标/颜色），并缓存计数供图例使用 */
@@ -2146,13 +2129,13 @@ export class MapView {
     for (const e of detail.extracts || []) {
       const faction = String(e.faction || '').toLowerCase();
       const group = faction === 'scav' ? 'extract_scav' : faction === 'shared' || faction === 'pmc/scav' ? 'extract_shared' : 'extract_pmc';
-      push(group, e.position.x, e.position.z, e.position.y, `撤离点[${e.faction}]: ${e.name}`, { outline: e.outline, shortLabel: e.name });
+      push(group, e.position.x, e.position.z, e.position.y, `撤离点[${e.faction}]: ${e.name}`, { outline: e.outline, shortLabel: e.name, floor: e.floor });
     }
     for (const e of detail.transits || []) {
       const q = p(e.position) || p(e);
       // 文字写清目的地：description 有地名就用它，只写"前往"的用地名表补（"前往塔科夫街区"）
       const label = transitLabel(e, this.mapNames);
-      if (q) push('transit', q.x, q.z, q.y, label, { dashed: true, shortLabel: label });
+      if (q) push('transit', q.x, q.z, q.y, label, { dashed: true, shortLabel: label, floor: e.floor });
     }
     if (detail.bosses?.length) {
       const zones = new Map();
@@ -2205,7 +2188,7 @@ export class MapView {
     }
     for (const lb of detail.labels || []) {
       const [x, z] = lb.position;
-      push('label', x, z, 0, lb.text, { color: 'rgba(255,255,255,0.75)', size: 'label' });
+      push('label', x, z, null, lb.text, { color: 'rgba(255,255,255,0.75)', size: 'label', bottom: lb.bottom, top: lb.top, floor: lb.floor });
     }
     this.markerCounts = counts;
     // 每个组在地图上实际用到哪些图标（图例按这个显示，保证"地图上看到的图标图例里都有"：

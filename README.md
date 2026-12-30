@@ -872,6 +872,7 @@ npm i socket.io-client           # 首次
 npm run fetch:data               # 重新拉取地图配置与 SVG（默认站台版本见 tools/fetch-all.js）
                                  # 注意：抓取只覆盖 data/maps-dump.json，人工补录在 data/manual-extracts.json 里不受影响
 npm run fetch:tiles              # 重新下载无 SVG 地图的瓦片底图（实验室/迷宫/破冰船）
+npm run fetch:exits              # 撤离点/转移点，以中文 Wiki 为准（写入 data/wiki-exits.json；需先有 basemaps.json）
 npm run fetch:quests             # 重新拉取任务/目标/区域坐标 + 中文名（写入 data/quests-dump.json，约 560KB）
 npm run fetch:guides             # 任务攻略 + 任务页结构（下面两步要用）
 npm run fetch:basemaps           # 楼层平面图 + 坐标对齐（中文 Wiki）

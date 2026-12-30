@@ -11,7 +11,8 @@
  * 加载时挂到 detail.basemap。Wiki 还没有的图才退回站台底图：svgPath（矢量）或 tilePath
  * （卫星图瓦片，需要 data/tiles 下真的下过，见 src/tiles.js）。
  *
- * 上游缺漏的点位补在 data/manual-extracts.json，加载时由 applyOverlay 合并（见下）。
+ * 撤离点/转移点以 data/wiki-exits.json 为准（中文 Wiki，见 tools/fetch-wiki-exits.js），加载时整体替换。
+ * 其它上游缺漏的点位补在 data/manual-extracts.json，加载时由 applyOverlay 合并（见下）。
  */
 const fs = require('fs');
 const path = require('path');
@@ -67,6 +68,24 @@ function applyOverlay(maps, dataRoot, file = OVERLAY_FILE) {
   return stat;
 }
 
+/** 用中文 Wiki 的撤离点/转移点替换站台的；文件没有或坏了、或没有这张图，就保留站台数据 */
+function applyWikiExits(maps, dataRoot) {
+  let exits;
+  try {
+    exits = JSON.parse(fs.readFileSync(path.join(dataRoot, 'wiki-exits.json'), 'utf-8')).maps || {};
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('[maps-data] wiki-exits.json 读取失败，沿用站台撤离点:', e.message);
+    return;
+  }
+  for (const { detail } of maps) {
+    const x = detail && exits[detail.id];
+    if (!x) continue;
+    detail.extracts = [...x.extracts];
+    detail.transits = [...x.transits];
+    detail.labels = [...(detail.labels || []), ...(x.labels || [])]; // 站台没有地名的楼层
+  }
+}
+
 /** 底图清单：{ 地图 id: {width,height,base,floors,toGame} }；没有或坏了就全部退回站台底图 */
 function loadBasemaps(dataRoot) {
   try {
@@ -81,6 +100,7 @@ function load(dumpPath, opts = {}) {
   const raw = JSON.parse(fs.readFileSync(dumpPath, 'utf-8'));
   const maps = raw.maps;
   const dataRoot = opts.dataRoot || path.dirname(dumpPath);
+  applyWikiExits(maps, dataRoot); // 先替换，人工补录再往上加
   const manual = applyOverlay(maps, dataRoot, opts.overlayPath || OVERLAY_FILE);
   const byId = new Map();
   const byKey = new Map();
