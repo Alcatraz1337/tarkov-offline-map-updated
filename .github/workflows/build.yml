@@ -111,7 +111,7 @@ jobs:
             （双击即启动，窗口里会打印该填的服务器地址与端口；用法见 [server/README.md](https://github.com/NepPure/tarkov-offline-map/blob/main/server/README.md)）
           - 全部离线内置：16 张地图中文数据与楼层平面图、赛季文件刷点、**5442 件物品与跳蚤价格（PVP / PVE 分开）**、
             弹药 / 防具 / 钥匙、藏身处与制作 / 交换 / 倒卖、BOSS 与 BTR 路线、赛季特质，
-            以及 **564 个任务的中文说明与攻略截图**
+            以及 **564 个任务（529 个有中文说明，325 个有攻略）**
           - 未做代码签名，SmartScreen 提示"未知发布者"时选择"仍要运行"
           - 游戏需使用**无边框/窗口化**模式，悬浮小地图与图钉化地图才能显示在游戏画面之上
           - 使用说明与原理见 [README](https://github.com/Alcatraz1337/tarkov-offline-map-updated#readme)
