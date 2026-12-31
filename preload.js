@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   setConfig: (patch) => ipcRenderer.invoke('config:set', patch),
   listMaps: () => ipcRenderer.invoke('map:list'),
   selectMap: (sel) => ipcRenderer.invoke('map:select', sel),
+  relaunchAsAdmin: () => ipcRenderer.invoke('app:relaunch-admin'),
   setFloor: (floor) => ipcRenderer.invoke('floor:set', floor),
   toggleMini: () => ipcRenderer.invoke('mini:toggle'),
   ensureMini: () => ipcRenderer.invoke('mini:ensure'),
@@ -29,7 +30,7 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('mini:pan', h);
   },
   miniProbe: (msg) => ipcRenderer.invoke('mini:probe', msg),
-  miniCtrlState: () => ipcRenderer.invoke('mini:ctrl-state'),
+  miniCtrlState: (opts) => ipcRenderer.invoke('mini:ctrl-state', opts),
   miniStatus: () => ipcRenderer.invoke('mini:status'),
   miniClickThrough: (on) => ipcRenderer.invoke('mini:click-through', on),
   miniUnlockRect: (rect) => ipcRenderer.send('mini:unlock-rect', rect),

@@ -111,6 +111,7 @@ async function init() {
   $('#set-shots-open').addEventListener('click', () => openDir($('#set-shots').value.trim()));
   $('#btn-settings').addEventListener('click', openSettings);
 $('#btn-library').addEventListener('click', () => api.openLibrary({}));
+  $('#set-autoshot-admin').addEventListener('click', () => api.relaunchAsAdmin()); // 系统会弹确认框；点“否”就什么都不变
   // 自动截图的键名捕获：点按钮 -> 在输入框里按下你要用的键（拿 e.code，和主进程那套键名一致）
   $('#set-autoshot-capture').addEventListener('click', (e) => {
     e.preventDefault();
@@ -188,6 +189,7 @@ $('#btn-library').addEventListener('click', () => api.openLibrary({}));
   applyAutoZoom(state.cfg.autoZoom !== false);
 
   // 视口变化 -> 同步小地图
+  view.onFloorWheel = pickFloor;
   view.onViewChange = (viewport) => api.syncViewport(viewport);
   view.onPlayerSettled = onPlayerSettled;
   // 拖右下角改窗口大小：底图 viewBox 与覆盖层里的屏幕坐标都要按新尺寸重算，
@@ -439,7 +441,7 @@ function openSettings() {
  * 不写死任何字符串（和房间提示行同一个思路）。
  */
 const AUTOSHOT_PAUSE = {
-  'no-effect': '连续 3 次没拿到新坐标（多半是键位和游戏里不一致，或已经不在局内）',
+  'no-effect': '连续 3 次没拿到新坐标，先放慢再试（一直这样就检查截图键和游戏里是否一致）',
   disabled: '未启用',
 };
 
@@ -449,7 +451,8 @@ function renderAutoShot(updateStatusBar = true) {
   if (el) {
     if (!st) el.textContent = '';
     else if (!st.enabled) el.textContent = '未启用：勾上上面的开关，并确认截图键和游戏里一致。';
-    else if (st.paused) el.textContent = `已暂停：${AUTOSHOT_PAUSE[st.pauseReason] || st.pauseReason || '原因未知'}（改键名或重开一次开关即恢复）`;
+    else if (st.needAdmin) el.textContent = '按键不会生效：游戏是以管理员身份运行的，Windows 会拦下普通程序发给它的按键。请以管理员身份重启本程序。';
+    else if (st.paused && st.inRaid) el.textContent = `${AUTOSHOT_PAUSE[st.pauseReason] || st.pauseReason || '原因未知'}。拿到新坐标或新一局开始后自动恢复正常间隔`;
     else {
       const bits = [`每 ${st.intervalSec} 秒按一次 ${st.key}`];
       if (!st.dirOk) bits.push('截图目录不存在：先改上面的“截图目录”');
@@ -460,14 +463,16 @@ function renderAutoShot(updateStatusBar = true) {
       el.textContent = bits.join(' · ');
     }
   }
+  $('#set-autoshot-admin').classList.toggle('hidden', !(st && st.enabled && st.needAdmin));
   if (!updateStatusBar) return;
   const row = $('#st-autoshot');
   if (!row) return;
   const on = !!(st && st.enabled);
-  row.className = !on ? 'hidden' : st.paused ? 'err' : st.lastResult === 'err' ? 'bad' : 'ok';
+  row.className = !on ? 'hidden' : st.needAdmin || (st.paused && st.inRaid) ? 'err' : st.lastResult === 'err' ? 'bad' : 'ok';
   if (!on) { row.textContent = '自动截图: -'; return; }
-  row.textContent = st.paused
-    ? `自动截图: 已暂停（${AUTOSHOT_PAUSE[st.pauseReason] || st.pauseReason || '原因未知'}）`
+  if (st.needAdmin) { row.textContent = '自动截图: 需要管理员身份（见设置 → 自动截图）'; return; }
+  row.textContent = st.paused && st.inRaid
+    ? `自动截图: 重试中（${AUTOSHOT_PAUSE[st.pauseReason] || st.pauseReason || '原因未知'}）`
     : `自动截图: 每 ${st.intervalSec}s · ${st.inRaid ? `${Math.ceil((st.nextInMs || 0) / 1000)} 秒后` : '等进图'}`;
 }
 
@@ -784,7 +789,8 @@ async function applyMainState(s) {
     }
 
     // 3) 楼层（默认"自动"：按玩家高度自己切；手动选过就一直是那个层，直到你说自动）
-    if (s.floor && state.cfg.autoFloor !== false) view.setFloor(s.floor);
+    // 刚选的层还在上报途中时，不让更早发出的广播把它按回去（Ctrl+滚轮连滚几层时会撞上）
+    if (s.floor && !floorSending && state.cfg.autoFloor !== false) view.setFloor(s.floor);
   });
   syncFloorPicker();
   renderFloorStatus();
@@ -929,13 +935,17 @@ function renderFloorStatus() {
   $('#st-floor').textContent = `楼层: ${view.floor === 'auto' ? '自动' : picked ? floorLabel(picked.name) : view.floor}`;
 }
 
-/** 用户在下拉框里选了一层：渲染层立刻生效，同时告诉主进程 */
+let floorSending = 0; // 还没收到主进程回执的选层次数
+
+/** 用户选了一层（下拉框 / Ctrl+滚轮）：渲染层立刻生效，同时告诉主进程 */
 function pickFloor(value) {
   view.setFloor(value);
+  syncFloorPicker();
   renderFloorStatus();
   // 必须上报主进程：否则下一次状态广播（位置更新 / 配置变更 / 房间事件）会把 floor
   // 按回它那份旧值（一直是 'auto'），表现为"手动选的层马上自己跳回自动"
-  api.setFloor(value);
+  floorSending++;
+  api.setFloor(value).catch(() => {}).finally(() => { floorSending--; });
 }
 
 // ---------------------------------------------------------------------------
@@ -1003,9 +1013,10 @@ function showQuestCard(item, zone) {
 
   const st = stageBucket(task.stage);
   const rows = [];
-  rows.push(`<div class="row">${escapeHtml(trader ? `${trader.name}${trader.nickname ? ` · ${trader.nickname}` : ''}` : '未知商人')} · Lv${task.level || 0} · ${st.label}${task.stage ? `（前置链 ${task.stage}）` : ''}${task.kappa ? ' · <b>Kappa</b>' : ''}${task.lightkeeper ? ' · <b>灯塔</b>' : ''}</div>`);
+  if (task.storyline) rows.push(`<div class="row">主线剧情 · 第 ${task.order} 章${task.nameEn ? ` · ${escapeHtml(task.nameEn)}` : ''}</div>`);
+  else rows.push(`<div class="row">${escapeHtml(trader ? `${trader.name}${trader.nickname ? ` · ${trader.nickname}` : ''}` : '未知商人')} · Lv${task.level || 0} · ${st.label}${task.stage ? `（前置链 ${task.stage}）` : ''}${task.kappa ? ' · <b>Kappa</b>' : ''}${task.lightkeeper ? ' · <b>灯塔</b>' : ''}</div>`);
   if (obj) {
-    rows.push(`<div class="row">${isSpot ? '刷新点' : '区域'}属于目标: <b>${escapeHtml(typeLabel(obj.type))}</b>${obj.optional ? '（可选）' : ''} ${escapeHtml(obj.text || '')}${obj.count > 1 ? ` ×${obj.count}` : ''}</div>`);
+    rows.push(`<div class="row">${isSpot ? (task.storyline ? '位置' : '刷新点') : '区域'}属于目标: <b>${escapeHtml(typeLabel(obj.type))}</b>${obj.optional ? '（可选）' : ''} ${escapeHtml(obj.text || '')}${obj.count > 1 ? ` ×${obj.count}` : ''}</div>`);
   }
   if (zone) {
     // 来自 Wiki 地图的点没有高度，只有楼层名：别拿 0.0 冒充高度
@@ -1035,7 +1046,7 @@ function showQuestCard(item, zone) {
   if (reqNames.length) rows.push(`<div class="row">前置任务: ${escapeHtml(reqNames.slice(0, 4).join('、'))}${reqNames.length > 4 ? ' 等' : ''}</div>`);
 
   const guide = guideOf(task.id);
-  const zhUrl = zhWikiUrl(task.id);
+  const zhUrl = zhWikiUrl(task);
   card.dataset.taskId = task.id;
   card.innerHTML = `
     <button class="close" id="info-close">×</button>
@@ -1559,8 +1570,8 @@ function ensureQuestData() {
 }
 
 /** 中文 Wiki 任务页地址（任务 id 与 tarkov.dev 同源，可直接拼） */
-function zhWikiUrl(taskId) {
-  return `https://www.eftarkov.com/task/${taskId}`;
+function zhWikiUrl(task) {
+  return `https://www.eftarkov.com/${task.storyline ? 'storyline' : 'task'}/${task.id}`;
 }
 
 /** 载入任务攻略快照（data/task-guides.json，构建期抓取；失败就当作没有攻略，不影响地图） */
@@ -1766,6 +1777,7 @@ function syncQuestLayer() {
       label: `${task.name}${tr ? ` · ${tr.name}` : ''}`,
       zones: loc.zones,
       spots: loc.spots,
+      storyline: Boolean(task.storyline),
       mine: owners.has(''),
       peers,
       ownersText: questOwnersText(owners),
@@ -1932,6 +1944,7 @@ function refreshQuests({ autoOpen = false } = {}) {
 function questTraderSection(group, mapId, counter) {
   const sec = document.createElement('section');
   sec.className = 'quest-trader-group';
+  sec.dataset.traderId = group.trader.id;
   const collapsed = quest.collapsedTraders.has(group.trader.id);
   sec.classList.toggle('collapsed', collapsed);
 
@@ -2013,7 +2026,7 @@ function questRow(task, mapId) {
   const name = document.createElement('div');
   name.className = 'quest-row-name';
   name.textContent = task.name;
-  name.title = `${task.name}\n${zhWikiUrl(task.id)}${task.wiki ? `\n${task.wiki}` : ''}`;
+  name.title = `${task.name}\n${zhWikiUrl(task)}${task.wiki ? `\n${task.wiki}` : ''}`;
   const sub = document.createElement('div');
   sub.className = 'quest-row-sub';
   sub.textContent = taskSummary(task, mapId, quest.dump.maps, { showKill: quest.ui.showKill });
@@ -2048,8 +2061,10 @@ function questRow(task, mapId) {
       return `<span class="qbadge peer" style="color:${col};border-color:${col}99" title="${escapeHtml(nm)} 勾选的（展开看详情）">${escapeHtml(peerShortName(nm))}</span>`;
     }).join('');
   badges.innerHTML = `
-    <span class="qbadge lv">Lv${task.level || 0}</span>
-    <span class="qbadge stage">${st.label}${task.stage ? ` · 链${task.stage}` : ''}</span>
+    ${task.storyline
+      ? `<span class="qbadge stage">第 ${task.order} 章</span>`
+      : `<span class="qbadge lv">Lv${task.level || 0}</span>
+    <span class="qbadge stage">${st.label}${task.stage ? ` · 链${task.stage}` : ''}</span>`}
     ${task.kappa ? '<span class="qbadge kappa">Kappa</span>' : ''}
     ${ownerBadge}
     ${bringBadge}

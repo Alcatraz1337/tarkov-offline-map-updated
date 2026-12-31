@@ -11,7 +11,8 @@
  *   - 只用 OS 级合成按键（user32 的 keybd_event），**不注入游戏进程、不读写游戏内存**；
  *   - 只有"游戏窗口在最前面"时才按（PowerShell 里用 GetForegroundWindow 判定进程名），
  *     免得把按键打到浏览器/聊天窗口上；
- *   - 默认关；连按 3 次都没拿到新定位就自动暂停（键位不对 / 不在局内），不会一直刷截图。
+ *   - 默认关；连按 3 次都没拿到新定位就放慢到每 30 秒试一次（键位不对 / 正开着背包等界面），
+ *     有新定位或新一局立刻恢复。不能停死等用户手按：实测一局里总有几次按了没截图。
  *
  * 这个模块是纯 Node 的（只用 child_process），不 require electron —— 单测可以直接跑，
  * 也可以注入假的 press / 定时器 / spawn，CI 上永远不会真的往外发按键。
@@ -22,7 +23,8 @@ const DEFAULT_INTERVAL_SEC = 30;
 const MIN_INTERVAL_SEC = 5;
 const MAX_INTERVAL_SEC = 600;
 const PRESS_TIMEOUT_MS = 3000;   // 助手 3 秒不回就当这次失败（不会卡住后续）
-const NO_EFFECT_LIMIT = 3;       // 连续这么多次"按下去了但没新定位"就暂停
+const NO_EFFECT_LIMIT = 3;       // 连续这么多次"按下去了但没新定位"就放慢
+const RETRY_SEC = 30;            // 放慢后隔多久再试一次（用户设的间隔更长就按用户的）
 
 /** 游戏进程名（不区分大小写）：只有它在前台才发按键 */
 const GAME_PROCESS = 'EscapeFromTarkov';
@@ -144,7 +146,7 @@ class AutoShotRunner {
     this.clearInterval = opts.clearInterval || clearInterval;
     this.dryRun = !!opts.dryRun;
     this.cfg = { enabled: false, intervalSec: DEFAULT_INTERVAL_SEC, key: DEFAULT_KEY };
-    this.ctx = { inRaid: false, dirOk: true };
+    this.ctx = { inRaid: false, dirOk: true, needAdmin: false };
     this.timer = null;
     this.busy = false;
     this.paused = false;
@@ -169,10 +171,7 @@ class AutoShotRunner {
     this.cfg = { enabled, key, intervalSec };
     if (enabled && changed) {
       // 重新开启 / 改键 / 改间隔 = 给一次重试机会（上次可能因为"连续没效果"暂停了）
-      this.paused = false;
-      this.pauseReason = null;
-      this.noEffect = 0;
-      this.lastAt = 0; // 改了设置就立刻试一次，不用再等一个完整间隔
+      this.#fresh(); // 改了设置就立刻试一次，不用再等一个完整间隔
       this.lastSkip = enabled ? 'interval' : 'disabled';
     }
     if (enabled) this.start();
@@ -184,16 +183,29 @@ class AutoShotRunner {
   /** 局内 / 截图目录是否可用（主进程每次状态变化时喂进来） */
   setContext(patch = {}) {
     let changed = false;
-    for (const k of ['inRaid', 'dirOk']) {
+    for (const k of ['inRaid', 'dirOk', 'needAdmin']) {
       if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
       const v = !!patch[k];
       if (this.ctx[k] !== v) {
         this.ctx[k] = v;
         changed = true;
+        if (k === 'inRaid' && v) this.#fresh(); // 新一局：上一局的失败不算数，马上试一次
       }
     }
     if (changed) this.pushStatus();
     return this.ctx;
+  }
+
+  #fresh() {
+    this.paused = false;
+    this.pauseReason = null;
+    this.noEffect = 0;
+    this.lastAt = 0;
+  }
+
+  /** 现在该隔多久按一次（毫秒） */
+  #waitMs() {
+    return (this.paused ? Math.max(this.cfg.intervalSec, RETRY_SEC) : this.cfg.intervalSec) * 1000;
   }
 
   start() {
@@ -213,14 +225,14 @@ class AutoShotRunner {
   /** 每秒跑一次：到了间隔就按一下（不阻塞，press 是 Promise） */
   tick() {
     const now = this.now();
-    const { enabled, intervalSec, key } = this.cfg;
+    const { enabled, key } = this.cfg;
     if (!enabled) return this.#skip('disabled', now);
-    if (this.paused) return this.#skip(this.pauseReason || 'paused', now);
+    if (this.ctx.needAdmin) return this.#skip('need-admin', now); // 按了也会被 Windows 丢掉，见 elevation.js
     if (this.busy) return this.#skip('busy', now);
     if (!this.ctx.inRaid) return this.#skip('not-in-raid', now);
     if (!this.ctx.dirOk) return this.#skip('no-dir', now);
     // lastAt = 0 表示"还没按过"（刚开启/刚改设置）-> 立刻按一次，不用等一个完整间隔
-    if (this.lastAt && now - this.lastAt < intervalSec * 1000) return this.#skip('interval', now);
+    if (this.lastAt && now - this.lastAt < this.#waitMs()) return this.#skip(this.paused ? this.pauseReason : 'interval', now);
 
     this.lastAt = now;
     this.busy = true;
@@ -239,7 +251,7 @@ class AutoShotRunner {
     if (wasPaused) {
       this.paused = false;
       this.pauseReason = null;
-      this.log('自动截图：又拿到定位了，已恢复自动按键');
+      this.log('自动截图：又拿到定位了，恢复正常间隔');
     }
     if (this.noEffect) this.noEffect = 0;
     if (wasPaused) this.pushStatus();
@@ -262,7 +274,8 @@ class AutoShotRunner {
       noEffect: this.noEffect,
       inRaid: this.ctx.inRaid,
       dirOk: this.ctx.dirOk,
-      nextInMs: enabled && this.lastAt ? Math.max(0, this.lastAt + intervalSec * 1000 - this.now()) : 0,
+      needAdmin: this.ctx.needAdmin,
+      nextInMs: enabled && this.lastAt ? Math.max(0, this.lastAt + this.#waitMs() - this.now()) : 0,
       dryRun: this.dryRun,
     };
   }
@@ -291,10 +304,10 @@ class AutoShotRunner {
       this.noEffect += 1;
       // 每次按下都记一行：排查"功能开了但没反应"时，看 app.log 就知道到底按没按
       this.log(`自动截图：按下 ${this.cfg.key} -> ${result}（第 ${this.presses} 次，连续无效果 ${this.noEffect}/${NO_EFFECT_LIMIT}）`);
-      if (this.noEffect >= NO_EFFECT_LIMIT) {
+      if (this.noEffect >= NO_EFFECT_LIMIT && !this.paused) {
         this.paused = true;
         this.pauseReason = 'no-effect';
-        this.log(`自动截图已暂停：连续 ${NO_EFFECT_LIMIT} 次按下都没拿到新定位（键位不对？不在局内？）`);
+        this.log(`自动截图放慢：连续 ${NO_EFFECT_LIMIT} 次按下都没拿到新定位，改为每 ${this.#waitMs() / 1000} 秒试一次（键位不对？正开着界面？）`);
       }
     } else if (result !== 'skip:not-foreground') {
       this.log(`自动截图：这次没按成（${result}）`);
@@ -389,7 +402,10 @@ function createKeyPressHelper(opts = {}) {
   };
 
   const start = () => {
-    if (proc || dead) return proc;
+    if (proc) return proc;
+    // 上次死了就重起一个：不然一次意外退出之后，直到重启应用都不会再按键
+    dead = false;
+    buf = '';
     try {
       proc = spawnFn(command, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', AUTO_SHOT_PS], {
         stdio: ['pipe', 'pipe', 'ignore'],
@@ -401,8 +417,10 @@ function createKeyPressHelper(opts = {}) {
       log(`自动截图助手启动失败：${(e && e.message) || e}`);
       return null;
     }
+    const child = proc; // 旧进程迟到的事件不能算到新进程头上
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk) => {
+      if (proc !== child) return;
       buf += chunk;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
@@ -411,8 +429,8 @@ function createKeyPressHelper(opts = {}) {
         onLine(line);
       }
     });
-    proc.on('error', (e) => fail((e && e.message) || 'error'));
-    proc.on('exit', (code) => fail(`exit ${code}`));
+    proc.on('error', (e) => { if (proc === child) fail((e && e.message) || 'error'); });
+    proc.on('exit', (code) => { if (proc === child) fail(`exit ${code}`); });
     return proc;
   };
 
@@ -490,5 +508,6 @@ module.exports = {
   MIN_INTERVAL_SEC,
   MAX_INTERVAL_SEC,
   NO_EFFECT_LIMIT,
+  RETRY_SEC,
   PRESS_TIMEOUT_MS,
 };

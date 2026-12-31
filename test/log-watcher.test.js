@@ -260,3 +260,24 @@ test('会话目录正则：补零 / 不补零、分钟秒一位都能认，版�
   assert.strictEqual('random_folder'.match(SESSION_DIR_RE), null);
 });
 
+const phaseLine = (ts, msg) => `${ts}|1.4.0.1.49629|Info|application|${msg}\n`;
+
+test('监听器：进图行要靠回扫时，这一局开打 / 结束的状态也要跟着补上', () => {
+  for (const [msg, want] of [
+    ['GameStarted:47.32(10.86) real:66.47(12.04) diff:19.15', 'game-started'],
+    ['CompleteSelectedProfile ProfileId:0123456789abcdef01234567 AccountId:1', 'raid-ended'],
+  ]) {
+    const root = makeRoot();
+    let filler = '';
+    for (let i = 0; filler.length < 2.5 * 1024 * 1024; i++) filler += fillerLine(i);
+    fs.writeFileSync(logPath(root), presetLine('2026-09-18 21:21:48.057', 'shopping_mall', 'Shopping_Mall')
+      + phaseLine('2026-09-18 21:22:48.057', msg) + filler);
+    const { w, events } = startWatcher(root);
+    try {
+      assert.deepStrictEqual(events.map((e) => e.type), ['scene-preset', want]);
+    } finally {
+      w.stop();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});

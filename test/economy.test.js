@@ -240,5 +240,5 @@ test('任务攻略：覆盖率与截图引用合法', () => {
   assert.strictEqual(bad, 0, `有 ${bad} 个非法截图名`);
 
   // 每个任务都必须给得出中文 Wiki 链接
-  assert.ok(list.every((x) => /^https:\/\/www\.eftarkov\.com\/task\/[0-9a-f]{24}$/.test(x.wikiUrl)), 'wikiUrl 格式不对');
+  assert.ok(list.every((x) => x.wikiUrl === `https://www.eftarkov.com/${x.storyline ? 'storyline' : 'task'}/${x.id}`), 'wikiUrl 格式不对');
 });

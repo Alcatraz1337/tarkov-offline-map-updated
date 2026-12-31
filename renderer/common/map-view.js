@@ -9,7 +9,7 @@
  * - 房间成员（v2.0）：队友的位置/朝向/轨迹 + 他们画的标注
  * 纯渲染层，无 NodeAPI（通过 preload 暴露的 window.api 通信）
  */
-import { floorAt, floorsOf } from './floors.js';
+import { floorAt, floorsOf, stepFloor } from './floors.js';
 import { peerColor, peerInitial, peerLabel, relTime, staleLevel, peerLegendLabel } from './room.js';
 
 export const MARKER_COLORS = {
@@ -304,6 +304,8 @@ export class MapView {
     this.questOpacity = 0.25;    // 区域填充透明度（设置项；默认和图例 swatch 一致）
     this.onQuestClick = null;    // 点区域中心点 -> 侧边栏定位到该任务
     this.onViewChange = null;
+    this.onFloorWheel = null;    // Ctrl+滚轮换层：由窗口决定怎么记住这一层（不设就只改视图）
+    this.confirmCtrl = null;     // 雷达用：事件里没带 ctrlKey 时再问一次系统，返回 Promise<boolean>
     this.onPlayerSettled = null;
     this.onLegendChange = null;
     // 手动标注（画笔/路径/箭头/圆/矩形）：世界坐标存储，随缩放旋转自动跟手
@@ -408,9 +410,15 @@ export class MapView {
     }
     this.el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const rect = this.el.getBoundingClientRect();
-      this.#zoomAt(e.clientX - rect.left, e.clientY - rect.top, factor);
+      const { clientX, clientY, deltaY } = e;
+      const run = (ctrl) => {
+        if (ctrl) { this.#wheelFloor(deltaY); return; }
+        const factor = deltaY < 0 ? 1.15 : 1 / 1.15;
+        const rect = this.el.getBoundingClientRect();
+        this.#zoomAt(clientX - rect.left, clientY - rect.top, factor);
+      };
+      if (e.ctrlKey || e.metaKey || !this.confirmCtrl) run(e.ctrlKey || e.metaKey);
+      else this.confirmCtrl().then(run);
     }, { passive: false });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -424,6 +432,45 @@ export class MapView {
         this.#renderOverlay();
       }
     });
+  }
+
+  /**
+   * Ctrl+滚轮：向上滚 = 上一层，向下滚 = 下一层。
+   * 鼠标一格就是一层；触控板一次手势会连发很多小增量，攒够一点才换一层，免得一划到顶。
+   */
+  #wheelFloor(deltaY) {
+    if (!deltaY || this.floors.length < 2) return;
+    const now = performance.now();
+    const w = this._floorWheel;
+    const sum = (w && now - w.at < 300 && Math.sign(w.sum) === Math.sign(deltaY) ? w.sum : 0) + deltaY;
+    const hit = Math.abs(sum) >= 20;
+    this._floorWheel = { at: now, sum: hit ? 0 : sum };
+    if (!hit) return;
+    const current = this.#resolveFloorLayer();
+    const next = stepFloor(this.floors, current, deltaY < 0 ? 1 : -1);
+    if (next !== current) {
+      if (this.onFloorWheel) this.onFloorWheel(next);
+      else this.setFloor(next);
+    }
+    this.#showFloorToast(next);
+  }
+
+  /** 换层时在地图上方短暂显示层名（雷达上没有别的地方能看到当前是哪层） */
+  #showFloorToast(key) {
+    const f = this.floors.find((l) => l.key === key);
+    if (!f) return;
+    if (!this._floorToast) {
+      this._floorToast = document.createElement('div');
+      this._floorToast.className = 'floor-toast';
+      this._floorToast.style.cssText = 'position:absolute;top:12%;left:50%;transform:translateX(-50%);z-index:5;'
+        + 'padding:4px 12px;border-radius:8px;border:1px solid #2a3444;background:rgba(10,14,20,.82);color:#22d3ee;'
+        + 'font:600 14px/1.3 "Segoe UI","Microsoft YaHei",sans-serif;white-space:nowrap;pointer-events:none;';
+      this.el.appendChild(this._floorToast);
+    }
+    this._floorToast.textContent = f.name;
+    this._floorToast.style.display = 'block';
+    clearTimeout(this._floorToastTimer);
+    this._floorToastTimer = setTimeout(() => { this._floorToast.style.display = 'none'; }, 1200);
   }
 
   /** rAF 节流渲染（拖拽/滚轮高频路径） */
@@ -1249,6 +1296,7 @@ export class MapView {
   /**
    * 设置要画的任务区域。
    * items: [{ id, label, color, zones: [{x,z,top,bottom,outline:[[x,z],...]}], spots: [{x,z}],
+   *           storyline?: boolean,       // 主线剧情（点位是固定位置，不是物品刷新点）
    *           mine?: boolean,            // 我自己也勾了
    *           peers?: string[],          // 勾了这个任务的队友 id（合并显示：同一个任务只画一次）
    *           ownersText?: string }]     // "你 + 阿甘"（鼠标悬停时看是谁勾的）
@@ -1418,7 +1466,7 @@ export class MapView {
         if (this.#offFloor(sp)) c.setAttribute('opacity', '0.35');
         c.setAttribute('class', 'quest-spot');
         c.style.cursor = 'pointer';
-        c.appendChild(titleNode(`${item.label || '任务'}${ownerTip} · 任务物品可能刷在这里（点击看详情）`));
+        c.appendChild(titleNode(`${item.label || '任务'}${ownerTip} · ${item.storyline ? '剧情目标在这里' : '任务物品可能刷在这里'}（点击看详情）`));
         c.addEventListener('click', (e) => {
           e.stopPropagation();
           if (this.onQuestClick) this.onQuestClick(item, sp);

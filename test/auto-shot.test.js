@@ -166,7 +166,7 @@ test('自动截图：上一次还没回来时不并发（busy）', async () => {
   assert.strictEqual(t.calls.length, 2);
 });
 
-test('自动截图：连续 3 次按下去却没新定位 -> 暂停；拿到定位就恢复', async () => {
+test('自动截图：连续 3 次按下去却没新定位 -> 放慢；拿到定位就恢复', async () => {
   const t = makeRunner();
   t.enabled({ intervalSec: 5 });
   t.runner.setContext({ inRaid: true });
@@ -181,7 +181,7 @@ test('自动截图：连续 3 次按下去却没新定位 -> 暂停；拿到定�
   assert.strictEqual(st.pauseReason, 'no-effect');
 
   await t.runner.tick();
-  assert.strictEqual(t.calls.length, 3, '暂停后不再按');
+  assert.strictEqual(t.calls.length, 3, '放慢后不按原间隔按');
   assert.strictEqual(t.runner.stats().lastSkip, 'no-effect');
 
   // 用户手按了一次截图键 -> 有新定位 -> 自动恢复
@@ -189,6 +189,52 @@ test('自动截图：连续 3 次按下去却没新定位 -> 暂停；拿到定�
   assert.strictEqual(t.runner.stats().paused, false);
   await t.runner.tick();
   await flush();
+  assert.strictEqual(t.calls.length, 4);
+});
+
+test('自动截图：放慢后每 30 秒自己再试，不用等用户手按', async () => {
+  const t = makeRunner();
+  t.enabled({ intervalSec: 10 });
+  t.runner.setContext({ inRaid: true });
+  for (let i = 0; i < 3; i++) { await t.runner.tick(); await flush(); t.advance(10_000); }
+  assert.strictEqual(t.runner.stats().paused, true);
+  t.advance(19_000); // 距上次按下 29s
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 3);
+  t.advance(1_000);
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 4, '满 30 秒再试一次');
+  t.runner.notePosition(); // 这次生效了
+  t.advance(10_000);
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 5, '恢复成每 10 秒');
+});
+
+test('自动截图：需要管理员身份时不假装在按', async () => {
+  const t = makeRunner();
+  t.enabled();
+  t.runner.setContext({ inRaid: true, needAdmin: true });
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 0);
+  assert.strictEqual(t.runner.stats().needAdmin, true);
+  assert.strictEqual(t.runner.stats().lastSkip, 'need-admin');
+  t.runner.setContext({ needAdmin: false });
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 1);
+});
+
+test('自动截图：回到菜单不按；新一局清掉上一局的失败，马上按', async () => {
+  const t = makeRunner();
+  t.enabled({ intervalSec: 10 });
+  t.runner.setContext({ inRaid: true });
+  for (let i = 0; i < 3; i++) { await t.runner.tick(); await flush(); t.advance(10_000); }
+  t.runner.setContext({ inRaid: false });
+  t.advance(600_000);
+  await t.runner.tick(); await flush();
+  assert.strictEqual(t.calls.length, 3, '菜单里不按');
+  t.runner.setContext({ inRaid: true });
+  assert.strictEqual(t.runner.stats().paused, false);
+  await t.runner.tick(); await flush();
   assert.strictEqual(t.calls.length, 4);
 });
 
@@ -392,6 +438,12 @@ test('助手：进程死了/超时都回 err（不会永远挂住）', async () 
   children[0].emit('exit', 1);
   assert.strictEqual(await p, 'err');
   assert.strictEqual(helper.alive(), false);
+  // 下一次按键会重起一个；旧进程迟到的事件不影响它
+  const again = helper.press('F1');
+  assert.strictEqual(children.length, 2);
+  children[0].emit('exit', 1);
+  children[1].reply('ok');
+  assert.strictEqual(await again, 'ok');
 
   // 超时路径：再起一个进程，它一直不回
   const { helper: h2, children: c2 } = makeHelper();

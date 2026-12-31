@@ -42,6 +42,11 @@ export const TYPE_LABELS = {
   globalVariable: '全局变量',
   sellItem: '出售物品',
   dialogue: '对话',
+  // 主线剧情（tools/fetch-storyline.js）
+  unlock: '解锁',
+  choice: '抉择',
+  wait: '等待',
+  other: '目标',
 };
 
 export function typeLabel(type) {
@@ -291,7 +296,8 @@ export function filterTasks(tasks, tradersById, opts = {}) {
 
 /**
  * 分组：商人 -> 阶段 -> 任务
- * 返回 [{ trader, count, stages: [{ order, label, tasks }] }]，只含非空分组。
+ * 返回 [{ trader, count, storyline, stages: [{ order, label, tasks }] }]，只含非空分组。
+ * 主线剧情（task.storyline）排最前，章节按 Wiki 的顺序（task.order）。
  */
 export function groupTasks(tasks, tradersById) {
   const byTrader = new Map();
@@ -306,16 +312,17 @@ export function groupTasks(tasks, tradersById) {
     const byStage = new Map();
     for (const t of list) {
       const b = stageBucket(t.stage);
-      if (!byStage.has(b.order)) byStage.set(b.order, { order: b.order, label: b.label, tasks: [] });
+      if (!byStage.has(b.order)) byStage.set(b.order, { order: b.order, label: t.storyline ? '章节' : b.label, tasks: [] });
       byStage.get(b.order).tasks.push(t);
     }
     const stages = [...byStage.values()].sort((a, b) => a.order - b.order);
     for (const s of stages) {
-      s.tasks.sort((a, b) => (a.level || 0) - (b.level || 0) || String(a.name).localeCompare(String(b.name), 'zh'));
+      s.tasks.sort((a, b) => (a.level || 0) - (b.level || 0) || (a.order || 0) - (b.order || 0) || String(a.name).localeCompare(String(b.name), 'zh'));
     }
-    groups.push({ trader, count: list.length, stages });
+    groups.push({ trader, count: list.length, stages, storyline: list.some((t) => t.storyline) });
   }
-  groups.sort((a, b) => String(a.trader.name).localeCompare(String(b.trader.name), 'zh'));
+  // 主线剧情固定排在最前，其余按商人名
+  groups.sort((a, b) => Number(b.storyline) - Number(a.storyline) || String(a.trader.name).localeCompare(String(b.trader.name), 'zh'));
   return groups;
 }
 

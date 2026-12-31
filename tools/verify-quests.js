@@ -148,7 +148,10 @@ function check(name, ok, detail) {
     check('每个商人大组都有阶段小节', groups && groups.every((g) => g.stages.length >= 1),
       groups ? groups.slice(0, 3).map((g) => `${g.trader}[${g.stages.join(',')}]`).join(' ') : '');
     const ORDER = ['起始', '前期', '中期', '后期', '终局'];
-    const badOrder = (groups || []).filter((g) => g.stages.map((s) => ORDER.indexOf(s)).some((i, k, arr) => i < 0 || (k && i < arr[k - 1])));
+    check('主线剧情排在最前，单独一个「章节」小节', groups && groups[0] && groups[0].trader === '主线剧情' && groups[0].stages.join() === '章节',
+      groups && groups[0] ? `${groups[0].trader}[${groups[0].stages.join(',')}] ${groups[0].rows} 章` : '');
+    // 下面挑"第一行"做勾选/画区域的用例都用支线任务：剧情只有点位、没有区域轮廓
+    const badOrder = (groups || []).filter((g) => g.trader !== '主线剧情').filter((g) => g.stages.map((s) => ORDER.indexOf(s)).some((i, k, arr) => i < 0 || (k && i < arr[k - 1])));
     check('阶段顺序递增（起始->前期->中期->后期->终局）', badOrder.length === 0,
       badOrder.length ? badOrder.map((g) => `${g.trader}:${g.stages.join('/')}`).join(' ') : '');
 
@@ -177,7 +180,7 @@ function check(name, ok, detail) {
 
     // ---------- 5) 勾选 -> 地图图层 ----------
     checkedId = await ev(`(() => {
-      const row = document.querySelector('#quest-list .quest-row');
+      const row = document.querySelector('#quest-list .quest-trader-group:not([data-trader-id="storyline"]) .quest-row');
       if (!row) return null;
       row.querySelector('input[type=checkbox]').click();
       return row.dataset.taskId;
@@ -295,7 +298,7 @@ function check(name, ok, detail) {
     check('这四类用的是内联小图（不是圆点）', swatchOk, JSON.stringify((legendRows || []).filter((r) => wantIds.includes(r.id)).map((r) => `${r.id}:${r.swatch ? 'swatch' : 'dot'}`)));
 
     // 图例开关必须真的能关掉任务图层（先重新勾一个，否则上一步已经清空了）
-    await ev(`(() => { const row = document.querySelector('#quest-list .quest-row'); if (row) row.querySelector('input[type=checkbox]').click(); return true; })()`);
+    await ev(`(() => { const row = document.querySelector('#quest-list .quest-trader-group:not([data-trader-id="storyline"]) .quest-row'); if (row) row.querySelector('input[type=checkbox]').click(); return true; })()`);
     await sleep(700);
     const polygonsBefore = await ev(`document.querySelectorAll('.quest-layer polygon').length`);
     check('重新勾选后区域又画出来了', polygonsBefore >= 1, `polygons=${polygonsBefore}`);
@@ -356,7 +359,7 @@ function check(name, ok, detail) {
 
     // 侧边栏任务行的「详情」按钮：不用先在地图上找到这个任务的标记，也能弹出同一张卡
     const rowTask = await ev(`(() => {
-      const btn = document.querySelector('.quest-row .quest-detail-btn');
+      const btn = document.querySelector('#quest-list .quest-trader-group:not([data-trader-id="storyline"]) .quest-row .quest-detail-btn');
       if (!btn) return null;
       const row = btn.closest('.quest-row');
       const name = row && row.querySelector('.quest-row-name') ? row.querySelector('.quest-row-name').textContent : '';
@@ -378,7 +381,7 @@ function check(name, ok, detail) {
       JSON.stringify(rowCard ? { title: rowCard.title, buttons: rowCard.buttons } : null).slice(0, 200));
     check('点行内「详情」不会把这一行展开/收起（事件不冒泡）',
       await ev(`(() => {
-        const row = document.querySelector('.quest-row');
+        const row = document.querySelector('#quest-list .quest-trader-group:not([data-trader-id="storyline"]) .quest-row');
         const before = row ? row.querySelectorAll('.quest-detail').length : -1;
         const btn = row ? row.querySelector('.quest-detail-btn') : null;
         if (!btn) return false;

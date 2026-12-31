@@ -21,6 +21,7 @@ const { readJsonFile } = require('./src/json-file');
 const { LogWatcher } = require('./src/log-watcher');
 const { ScreenshotWatcher } = require('./src/screenshot-watcher');
 const { AutoShotRunner, createKeyPressHelper, normalizeKeyName, clampIntervalSec, dryRunRequested } = require('./src/auto-shot');
+const { needsAdmin, relaunchAsAdmin } = require('./src/elevation');
 const { createRaidAlerts, MIN_LEAD_SEC, MAX_LEAD_SEC } = require('./src/raid-alerts');
 const roomClientModule = require('./src/room-client');
 const { RoomClient, probeServer, randomPeerId } = roomClientModule;
@@ -447,6 +448,8 @@ function applyLogEvent(ev) {
   if (ev.type === 'scene-preset') { raidCode = ev.raidCode; newRaid = true; }
   else if (ev.type === 'network-game-create') { raidCode = ev.raidCode; newRaid = true; }
   else if (ev.type === 'transit') return; // 仅参考
+  else if (ev.type === 'game-started') setRaidPhase('live');
+  else if (ev.type === 'raid-ended') setRaidPhase('menu');
 
   // 进图行 = 新一局（或过图）：上一局的玩家位置与轨迹都不再适用，
   // 否则新局一开始就会在图上留一条上一局的假路线，并且玩家箭头停在旧位置。
@@ -476,12 +479,7 @@ function applyLogEvent(ev) {
       appLog(`map switch -> ${detail.key} (${detail.name}) by ${ev.type} raidCode=${raidCode}`);
       broadcast({ mapId: detail.id, mapKey: detail.key, floor: 'auto', lastMapSource: 'logs' });
     }
-    // 认出进图行 = 这一局真的开始了（自动截图只在这之后才敢按键，免得在大厅里刷截图）
-    if (!raidSeen) {
-      raidSeen = true;
-      if (settings && settings.autoShot.enabled) appLog(`[autoshot] 已进图（${detail ? detail.key : raidCode}），开始自动按键`);
-    }
-    syncAutoShotContext();
+    setRaidPhase('loading');
     refreshGameMode(); // 换局 = 可能换模式（PVE/PVP 混着玩）
   }
   // 认不出来的 bundle 由 logWatcherStatus('unknown-map') 统一记日志（见 startWatchers）
@@ -501,7 +499,9 @@ function applyPosition(pos) {
     lastFile: pos.file,
   });
   pushPosition(); // 房间里的队友也要看到这次定位（截图定位是事件式的，有就发）
-  // 自动截图：拿到定位说明按键真的生效了（清掉"连续没效果"的计数，必要时解除暂停）
+  // 加载中就拿到了定位 = 其实已经在局内（万一游戏改版，日志里不再写 GameStarted，也还能用）
+  if (raidPhase === 'loading') setRaidPhase('live');
+  // 自动截图：拿到定位说明按键真的生效了（清掉"连续没效果"的计数，恢复正常间隔）
   if (autoShotRunner) autoShotRunner.notePosition();
   // 自动删除截图文件（读取后删除）
   if (settings.autoDeleteScreenshots && pos.file) {
@@ -1267,6 +1267,13 @@ function setupIpc() {
     }
     return state;
   });
+  // 便携版的 process.execPath 是临时解压目录里的那份，要重启的是用户双击的那个 exe
+  ipcMain.handle('app:relaunch-admin', async () => {
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    const ok = await relaunchAsAdmin(exe, app.isPackaged ? '' : `"${app.getAppPath()}"`);
+    if (ok) app.quit();
+    return ok;
+  });
   ipcMain.handle('floor:set', (_e, floor) => { broadcast({ floor }); return state; });
   ipcMain.handle('mini:toggle', () => {
     // 状态自愈：如果配置是"开着"但窗口其实已经不见（被系统吞掉/崩溃/隐藏），
@@ -1307,9 +1314,9 @@ function setupIpc() {
   // 万一"Ctrl 拖不动"能一眼看出是 ctrlKey 没送到、还是平移本身没生效
   ipcMain.handle('mini:probe', (_e, msg) => { miniLog(`probe ${JSON.stringify(msg)}`); return true; });
   // 诊断用：直接问 Windows"Ctrl 现在是不是按着的"（渲染层拿到的 ctrlKey 实测可能是 false）
-  ipcMain.handle('mini:ctrl-state', async () => {
+  ipcMain.handle('mini:ctrl-state', async (_e, opts) => {
     const real = await ctrlKeyDown();
-    if (real !== null) return real;
+    if (real !== null || (opts && opts.quick)) return real; // quick（滚轮）：等不起下面的一次性查询
     // 助手不可用：退回一次性查询（慢，但只是个诊断/保底路径）
     return new Promise((resolve) => {
       try {
@@ -1454,8 +1461,8 @@ function startWatchers() {
     // 换会话（重新开游戏）/日志目录没了：这一局的印象作废，自动截图先别按
     if (s.state === 'no-session' || (s.state === 'watching' && s.session && s.session !== raidSession)) {
       raidSession = s.session || null;
-      raidSeen = false;
-      syncAutoShotContext();
+      setRaidPhase('menu');
+      checkGameElevation(raidSession && path.join(s.root, raidSession));
     }
     broadcast({ logWatcherStatus: s });
   });
@@ -1471,19 +1478,43 @@ function startWatchers() {
 // 定时自动截图（默认关）
 //
 // 定位只能来自"游戏写出的带坐标截图"，所以这个功能就是**按间隔替你按一次游戏截图键**。
-// 只在"局内 + 游戏窗口在最前面"时才按；连续 3 次按下去没新定位就自动暂停并说明原因。
+// 只在"局内 + 游戏窗口在最前面"时才按；连续 3 次按下去没新定位就放慢，每 30 秒试一次。
 // 实现见 src/auto-shot.js（纯 Node，可单测；按键注入在 Windows 上由常驻 PowerShell 助手完成）。
 // ---------------------------------------------------------------------------
 let autoShotRunner = null;
 let autoShotHelper = null;
 let autoShotBroadcastTimer = null;
 let autoShotLastBroadcast = 0;
-let raidSeen = false;      // 当前日志会话里出现过"进图行"（局内）
+// 这一局到哪了：menu（主菜单）-> loading（进图行）-> live（GameStarted，能动了）-> menu（回主菜单）。
+// 自动截图只在 live 时按：在菜单和加载画面里按不出截图，只会白白攒够"连续没效果"。
+let raidPhase = 'menu';
 let raidSession = null;    // 当前日志会话目录名（换会话 = 重新开游戏）
 
-/** 局内吗：认出过地图 + 当前会话里出现过进图行 */
+function setRaidPhase(phase) {
+  if (raidPhase === phase) return;
+  raidPhase = phase;
+  if (settings && settings.autoShot.enabled) {
+    if (phase === 'live') appLog(`[autoshot] 已进图（${state.mapKey || '?'}），开始自动按键`);
+    else if (phase === 'menu') appLog('[autoshot] 已离开战局，停止自动按键');
+  }
+  syncAutoShotContext();
+}
+
+/** 游戏是管理员身份、本程序不是 -> 按键会被 Windows 丢掉：每次开游戏（换日志会话）判断一次 */
+let gameNeedsAdmin = false;
+function checkGameElevation(sessionDir) {
+  gameNeedsAdmin = false;
+  needsAdmin(sessionDir).then((yes) => {
+    if (!sessionDir || !raidSession || path.basename(sessionDir) !== raidSession) return; // 期间又换了会话
+    gameNeedsAdmin = yes;
+    if (yes) appLog('[autoshot] 游戏以管理员身份运行、本程序不是：Windows 会拦下按键，需要以管理员身份重启本程序');
+    syncAutoShotContext();
+  });
+}
+
+/** 局内吗：认出过地图 + 这一局真的开打了、还没回主菜单 */
 function inRaidNow() {
-  return !!state.mapId && raidSeen;
+  return !!state.mapId && raidPhase === 'live';
 }
 
 function ensureAutoShot() {
@@ -1527,6 +1558,7 @@ function syncAutoShotContext() {
   if (!autoShotRunner && !settings.autoShot.enabled) return;
   const runner = ensureAutoShot();
   runner.setContext({
+    needAdmin: gameNeedsAdmin,
     inRaid: inRaidNow(),
     dirOk: (() => { try { return fs.existsSync(settings.screenshotsPath); } catch { return false; } })(),
   });

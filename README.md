@@ -77,7 +77,7 @@ Boss、出生点、散落物资、BTR 站点、**赛季文件刷点**、地名�
      原站这套瓦片的层级是**固定 `zoom=3`**（每层 8×8 = 64 块），本项目把瓦片按原样落到
      `data/tiles/<原始路径>/3/<x>/<y>.png`，渲染时按原站同一套几何贴回地图像素空间
      （见 `src/tiles.js` 与 `renderer/common/map-view.js` 的 `satelliteLayout()`）。
-     所以这三张图同样**完全离线**，楼层次级也照常工作（顶栏是楼**下拉框**，默认「自动」按玩家高度切；
+     所以这三张图同样**完全离线**，楼层次级也照常工作（顶栏是楼**下拉框**，默认「自动」按玩家高度切；在地图上 **Ctrl + 滚轮** 可快速换层，向上滚 = 上一层，选回「自动」恢复；
      实验室：一层 / 二层 / 技术层，破冰船：16 层甲板按高度从下到上、中文名）。
      补数据：`npm run fetch:tiles`。
 
@@ -156,6 +156,7 @@ tarkov-offline-map/
 │  ├─ fetch-all.js           数据快照脚本（重新拉取地图配置 + SVG）
 │  ├─ fetch-basemaps.js      楼层平面图下载 + 与游戏坐标对齐（中文 Wiki）
 │  ├─ fetch-wiki-quests.js   用中文 Wiki 地图补齐缺失的任务与位置
+│  ├─ fetch-storyline.js     主线剧情（中文 Wiki /storyline）：章节/目标/位置/攻略，写成任务表里的条目
 │  ├─ fetch-tiles.js         实验室/迷宫/破冰船的瓦片底图下载（原站固定 z=3，约 1230 张）
 │  ├─ fetch-season.js        赛季文件刷点快照（含中文名/说明/图标）
 │  ├─ fetch-season-images.js 赛季文件位置参考截图下载（原图）
@@ -176,7 +177,7 @@ tarkov-offline-map/
 │  ├─ verify-mini-quest.js   雷达与主地图一致验收（10 项：勾选的任务点也画在雷达上 + 雷达上的字不会整体消失）
 │  ├─ verify-raid-alerts.js  战局提示音验收（11 项：自起客户端 + 假日志，验三个时刻响 / 定位与换图不响 / 倒计时落点）
 │  ├─ verify-quest-share.js  共享勾选 + 进图要带验收（24 项：自起服务端 + 假队友，验合并显示 / 角标 / 筛选 / 图例 / 黄色高亮）
-│  ├─ verify-autoshot.js     定时自动截图验收（15 项，干跑模式，不发真实按键）
+│  ├─ verify-autoshot.js     定时自动截图验收（18 项，干跑模式，不发真实按键）
 │  ├─ verify-raid-reset.js   新一局清场验收（11 项，假日志+假截图走完整管线）
 │  ├─ verify-room.js         房间联机界面验收（66 项，含三组队友图例、队友开新局清残留、状态提示行不说假话）
 │  ├─ verify-room-live.js    连**你自己部署的服务端**跑真·多客户端自检（N 个真客户端 + 截图定位 + 大图/雷达截图）
@@ -214,7 +215,7 @@ npm run visual-test  # 可视化自检：自动注入工厂位置并截屏到 te
 - 游戏进局后地图自动切换；按 `Print Screen` 后即见定位（截图文件名携带坐标与朝向）
 - **想让定位定时自动刷新**：设置 → 自动截图（定时刷新定位）→ 勾上开关（默认关），
   间隔与**截图键**都可配置（游戏里改过截图键就填同一个）。开启后只在"局内 + 游戏窗口在最前面"时替你有节奏地按一次，
-  连按 3 次都没拿到新坐标会自动暂停并说明原因
+  菜单和加载画面里不按；连按 3 次都没拿到新坐标会放慢到每 30 秒试一次，拿到新坐标或新一局开始后自动恢复
 - 顶栏：地图下拉、楼**下拉框**（默认"自动"按高度切层）、定位自动居中、**固定地图方向**（默认亮着；关掉 = 随角色朝向旋转）、小地图雷达、标记点、任务、尺子测距、导入截图、设置；
   **第二行是常驻的标注工具**（画笔/路径/直线/箭头/椭圆/矩形/橡皮 + 颜色/粗细/撤销/清空/取消）
 - 左侧"任务"面板：**搜索任务 → 勾选 → 地点画到地图上**（详见下节）
@@ -380,7 +381,8 @@ npm run visual-test  # 可视化自检：自动注入工厂位置并截屏到 te
 |---|---|
 | 按住圆盘拖动 | 移动悬浮窗位置（位置自动记忆） |
 | 按住 **Ctrl** + 拖动圆盘 | **平移圆盘里面的地图**（窗口不动；玩家照旧跟随，只是不再固定在圆心，相当于往某侧多看一点） |
-| **Ctrl + 双击** | 视野偏移归零（回到以玩家为中心；换图/新一局时也会自动归零） |
+| **Ctrl + 滚轮** | **切换楼层**（向上滚 = 上一层），圆盘上方会短暂显示层名；下一次定位、换图或 Ctrl + 双击后回到自动。关掉「按玩家高度自动切换楼层」时会一直停在选的那层，直到换图 / 新一局 / Ctrl + 双击 |
+| **Ctrl + 双击** | 视野偏移与楼层归零（回到以玩家为中心；换图/新一局时也会自动归零） |
 | 滚轮 | 缩放雷达（保持光标下的地图点不动） |
 
 平移量按 `屏幕位移 / 缩放` 换算（含"随角色朝向旋转"时的逆变换），与主窗口的地图拖动共用同一份数学。
@@ -818,8 +820,8 @@ node tools/verify-quest-share.js           # 队友共享勾选任务 +「进图
                                            # 勾选共享出去/收进来、同一任务两人都勾只画一次（合并）、我·队友角标、
                                            # 「谁勾选」明细、队友勾选筛选与交集语义、图例「XX勾选的任务」开关只隐藏"只他勾"的、
                                            # 进图要带黄色高亮与钥匙）
-node tools/verify-autoshot.js              # 定时自动截图验收（15 项；**必须用 TAKOV_AUTOSHOT_DRY=1 或 --autoshot-dry 启动客户端**，
-                                           # 干跑模式只记状态不发按键：间隔节流/连续无效自动暂停/键名归一化/间隔夹取）
+node tools/verify-autoshot.js              # 定时自动截图验收（18 项；**必须用 TAKOV_AUTOSHOT_DRY=1 或 --autoshot-dry 启动客户端**，
+                                           # 干跑模式只记状态不发按键：间隔节流/连续无效放慢/回菜单停按/键名归一化/间隔夹取）
 node tools/verify-mini-input.js            # 系统级真实鼠标输入验收：小地图拖动跟随 + 工具条按钮可点 + 位置记忆
 node tools/verify-mini-pan.js              # 雷达 Ctrl+拖动平移地图验收（CDP 合成输入，不动系统鼠标，游戏在前台也能跑）
 node tools/verify-settings-live.js         # 设置页即时生效 + 雷达窗口大小 + 新定位重新居中 + 主窗口改大小验收（35 项，**自己起隔离实例**：
@@ -877,6 +879,8 @@ npm run fetch:quests             # 重新拉取任务/目标/区域坐标 + 中�
 npm run fetch:guides             # 任务攻略 + 任务页结构（下面两步要用）
 npm run fetch:basemaps           # 楼层平面图 + 坐标对齐（中文 Wiki）
 npm run fetch:wiki-quests        # 补齐 tarkov.dev 缺的任务与位置（中文 Wiki；每次 fetch:quests 之后都要跑）
+npm run fetch:storyline          # 主线剧情 10 章（中文 Wiki；上面任一步重写了任务或攻略之后都要再跑）
+node tools/fetch-task-shots.js --assets=build/storyline-assets.json   # 主线剧情的攻略截图
 npm run fetch:season             # 重新拉取赛季文件刷点 + 类型图标
 npm run fetch:season:images      # 下载赛季文件位置参考截图原图（约 73MB）
 npm run fetch:icons              # 补齐标记图标
@@ -909,6 +913,7 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 | 物品图标 | `https://assets.tarkov.dev/<id>-icon.webp`（64px，5442+5442 张，约 30MB） | — | `npm run fetch:item-icons` |
 | BOSS 刷新率 | kaedeori 站台 `/api/tarkov/boss/list?gameMode=`（与 tarkov.dev 同源，含每图刷新概率） | — | `npm run fetch:bosses` |
 | 任务描述/攻略/截图 | **逃离塔科夫中文Wiki** `https://www.eftarkov.com/task/<id>`（546 个任务页 + 1472 张攻略截图） | 英文 fandom（次链接） | `npm run fetch:guides` 后 `npm run fetch:shots` |
+| 主线剧情（章节/目标/位置/攻略） | 同一 Wiki 的 `/storyline`（10 章；抉择的各条分支都抓），位置取自其互动地图 | — | `npm run fetch:storyline` |
 | BTR 路线/站点/时刻 | 同一 Wiki 的 `/btr` 内联 JSON（3 张图、22 站、12 条路线，x/y 就是 SVG 像素坐标） | — | `npm run fetch:btr` |
 | 任务物品需求（收集清单） | kaedeori `/api/tarkov/task/requirements?gameMode=pvp\|pve`（注意**没有 regular**，pvp 即常规服） | — | `npm run fetch:requirements` |
 | 赛季特质 | 同一 Wiki 的 `/Traits`（34 条，页面里 window.TARKOV_TRAITS 只有 id，字段在 data-* 上） | — | `npm run fetch:traits` |
@@ -976,7 +981,10 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 定时自动截图（定时刷新定位）相关：
 - `src/auto-shot.js` 决策 + 按键助手（纯 Node，`test/auto-shot.test.js` 覆盖；Windows 上用常驻 PowerShell 发一次系统按键）
 - `main.js` 的"定时自动截图"段：把配置/局内状态喂给 runner，并按 5 秒节流把状态广播给界面
-- 只在**局内（日志里出现过进图行）+ 游戏窗口在最前面**时按；连续 3 次没拿到新坐标自动暂停
+- 只在**局内（日志 `GameStarted` 到 `CompleteSelectedProfile` 之间）+ 游戏窗口在最前面**时按；
+  连续 3 次没拿到新坐标放慢到每 30 秒一次，不会停死；按键助手意外退出会自动重起
+- `src/elevation.js`：游戏以管理员身份运行时，普通程序发的按键会被 Windows（UIPI）悄悄丢掉。
+  按游戏日志目录的所有者判断（不碰游戏进程），需要时提示并可一键以管理员身份重启
 - `tools/verify-autoshot.js` 用干跑模式验收（`TAKOV_AUTOSHOT_DRY=1`，只记状态不发按键）
 
 ## 致谢
@@ -991,7 +999,7 @@ curl -s -o build/tarkovdev-pve-maps.json https://json.tarkov.dev/pve/maps
 本项目仅读取玩家自己的游戏日志与截图文件，不注入进程、不读写游戏内存。
 **"定时自动截图"**（默认关）是唯一会向外发送输入的功能：它通过 Windows 的系统 API
 （`keybd_event`）发一次你在设置里指定的按键，让游戏自己写出带坐标的截图 —— 不注入游戏进程、
-不读写游戏内存，并且只在"局内 + 游戏窗口在最前面"时才发（连按 3 次无效会自动暂停）。
+不读写游戏内存，并且只在"局内 + 游戏窗口在最前面"时才发（连按 3 次无效会放慢到每 30 秒一次）。
 即便如此它仍然是"合成输入"，请自行评估使用风险，**建议只在离线/单人局使用**。
 默认不联网：只有你显式启用房间功能并填写服务器地址后，程序才会连接那一台服务器
 （房间服务器收不到你的游戏数据，只收到"位置点 / 标注 / 昵称"这几样，详见房间功能一节）。

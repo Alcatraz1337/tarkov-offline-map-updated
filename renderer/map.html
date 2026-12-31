@@ -17,7 +17,7 @@
       <label>地图
         <select id="map-select"></select>
       </label>
-      <label id="floor-picker" class="hidden">楼层
+      <label id="floor-picker" class="hidden" title="在地图上按住 Ctrl 滚动滚轮，可快速切换楼层">楼层
         <select id="floor-select"></select>
       </label>
       <button id="btn-follow" class="toggle active" title="捕获位置后自动居中">定位自动居中</button>
@@ -235,7 +235,7 @@
               <option value="all">我的 + 队友的</option>
             </select>
           </label>
-          <div class="hint">以上都<b>即时生效</b>。雷达没有按钮：<b>按住圆盘</b>拖动窗口（位置自动记忆）、<b>滚轮</b>缩放、
+          <div class="hint">以上都<b>即时生效</b>。雷达没有按钮：<b>按住圆盘</b>拖动窗口（位置自动记忆）、<b>滚轮</b>缩放、<b>Ctrl + 滚轮</b>切换楼层、
             <b>Ctrl + 拖动</b>平移地图、<b>Ctrl + 双击</b>归零。开启点击穿透后，把鼠标移到右下角「解锁」可临时恢复操作。</div>
         </section>
 
@@ -247,8 +247,9 @@
             <button type="button" id="set-autoshot-capture" title="点这里，然后按下你在游戏里用的截图键">按下按键捕获</button>
           </label>
           <div class="hint" id="set-autoshot-hint"></div>
+          <button type="button" id="set-autoshot-admin" class="hidden">以管理员身份重启本程序</button>
           <div class="hint">定位只能来自游戏写出的带坐标截图，所以这个功能是<b>替你有节奏地按一次游戏截图键</b>：
-            只在你<b>局内</b>且<b>游戏窗口在最前面</b>时按，连按 3 次都没拿到新坐标就自动暂停（多半是键位不对）。
+            只在你<b>局内</b>且<b>游戏窗口在最前面</b>时按（菜单和加载画面里不按）；连按 3 次都没拿到新坐标就放慢到每 30 秒试一次，拿到后自动恢复。
             游戏里改过截图键的话，这里要填同一个键，也可以点「按下按键捕获」直接按一下。
             建议同时开启「自动删除截图文件」，否则截图会越攒越多。
             仅向系统发一次按键（<b>不注入游戏进程、不读写游戏内存</b>），线上对局请自行评估风险。</div>
@@ -273,7 +274,7 @@
       <ul class="about-feats">
         <li><b>日志识图</b>：自动识别当前地图，进图自动切换，也能手动选图</li>
         <li><b>截图定位</b>：游戏中按 <b>Print Screen</b>，地图上立刻标出位置、朝向与轨迹</li>
-        <li><b>悬浮小地图</b>：可拖动的圆形雷达置顶在游戏上，滚轮缩放、Ctrl 拖动平移、支持点击穿透</li>
+        <li><b>悬浮小地图</b>：可拖动的圆形雷达置顶在游戏上，滚轮缩放、Ctrl+滚轮换楼层、Ctrl 拖动平移、支持点击穿透</li>
         <li><b>标记与图例</b>：撤离点 / Boss / 钥匙锁 / 物资箱等分类开关，还能按大类只留图标不显示文字</li>
         <li><b>任务清单</b>：搜索勾选任务，把目标地点画在地图上，并查看中文任务描述、攻略与截图</li>
         <li><b>资料库</b>：离线查物品价格、弹药、防具、钥匙、藏身处与制作 / 交换、BOSS</li>

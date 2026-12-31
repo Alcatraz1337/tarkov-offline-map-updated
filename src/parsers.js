@@ -122,6 +122,8 @@ function parseLogLine(line) {
   //        +10.3s    GameSpawned          <- 倒计时开始（两个会话各两局都是 10.3s）
   //        +9.4~10.3s GameStarting        <- 倒计时结束 / 开始进入地图
   //        +12s      GameStarted          <- 已经在局内
+  //    CompleteSelectedProfile = 选好角色 / 打完一局回到主菜单（1.3~1.4 实测 440 局，局内从不出现）
+  if (/\|application\|CompleteSelectedProfile\b/.test(line)) return { type: 'raid-ended', ts };
   const phase = line.match(RAID_PHASE_RE);
   if (phase) {
     const token = phase[1];

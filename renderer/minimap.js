@@ -18,6 +18,7 @@ let miniFollowMainZoom = false;
 let miniRotate = false;      // 固定地图方向（默认）；true = 随角色朝向旋转
 let miniAutoCenter = true;   // 定位后自动居中到玩家
 let miniAutoFloor = true;    // 按玩家高度自动切换楼层层级
+let pickedFloor = null;      // Ctrl+滚轮临时选的楼层；null = 按设置走
 let clickThrough = false;    // 点击穿透状态（来自配置）
 
 // 标注：我画的那份（annotations.json）也要画在雷达上；队友的那份来自房间快照。
@@ -135,6 +136,7 @@ async function syncQuestLayer(mapId) {
         label: `${task.name}${tr ? ` · ${tr.name}` : ''}`,
         zones: loc.zones,
         spots: loc.spots,
+        storyline: Boolean(task.storyline),
         mine: owners.has(''),
         peers,
         ownersText: owners.has('') ? '我勾选的' : '队友勾选的',
@@ -218,6 +220,31 @@ function centerOnMap() {
   view.setViewport({ cx: view.view.cx, cy: view.view.cy, scale: view.view.scale, rot: 0 });
 }
 
+/** 雷达显示哪一层：Ctrl+滚轮选过就用它，否则按设置（按高度自动切 / 固定基础层） */
+function applyMiniFloor() {
+  if (pickedFloor && !view.floors.some((f) => f.key === pickedFloor)) pickedFloor = null;
+  // 基础层用 view.baseLayer：SVG 图是 detail.svgLayer，瓦片图是它的第一层
+  view.setFloor(pickedFloor || (miniAutoFloor ? 'auto' : view.baseLayer || (detail && detail.svgLayer) || 'auto'));
+}
+
+view.onFloorWheel = (key) => { pickedFloor = key; applyMiniFloor(); };
+
+// 雷达拿不到键盘焦点，滚轮事件里的 ctrlKey 可能是 false（同下面的 Ctrl+拖动），所以再问一次系统。
+// 连续滚动时 120ms 内共用一次询问；150ms 没答复就当没按，滚轮缩放不能卡住。
+let ctrlAsk = null;
+let ctrlAskAt = 0;
+view.confirmCtrl = () => {
+  const now = performance.now();
+  if (!ctrlAsk || now - ctrlAskAt > 120) {
+    ctrlAskAt = now;
+    ctrlAsk = Promise.race([
+      api.miniCtrlState({ quick: true }).then((on) => on === true).catch(() => false),
+      new Promise((r) => setTimeout(() => r(false), 150)),
+    ]);
+  }
+  return ctrlAsk;
+};
+
 async function applyState(s) {
   if (!s || !s.mapId) return;
   // 队友已经退出房间 -> 他共享的标注/勾选也不该留在雷达上（服务端会保留他的数据，
@@ -270,6 +297,7 @@ async function applyState(s) {
   if (!detail || detail.id !== s.mapId) {
     detail = await getDetail(s.mapId);
     if (!detail) return;
+    pickedFloor = null;
     panOffset.x = 0; // 换图（新一局）：上一张图的偏移没有意义，回到居中
     panOffset.y = 0;
     let svgText = null;
@@ -312,6 +340,8 @@ async function applyState(s) {
         panOffset.x = 0;
         panOffset.y = 0;
       }
+      // 手动选的楼层也只是临时看两眼：新的一次定位回到自动（关了自动楼层就一直保留）
+      if (miniAutoFloor && nextPosAt !== lastPositionAt) pickedFloor = null;
       if (nextPosAt != null) lastPositionAt = nextPosAt;
       // 自动居中：关掉后只更新玩家点/轨迹，不再把视野拉回玩家（配合手动缩放查看周边）
       if (miniAutoCenter || wasNull) {
@@ -324,6 +354,7 @@ async function applyState(s) {
     } else if (view.player) {
       // 新一局（进图日志已清空位置）：抹掉上一局的玩家点与轨迹，视野回退到"还没定位"的状态
       view.clearPlayer();
+      pickedFloor = null;
       panOffset.x = 0;
       panOffset.y = 0;
       lastPositionAt = null; // 下一张截图会是新一轮"第一次定位"
@@ -334,10 +365,7 @@ async function applyState(s) {
       radiusDirty = false;
       centerOnMap();
     }
-    // 楼层：默认按玩家高度自动切层；关掉后固定在地图基础层
-    // （基础层用 view.baseLayer：SVG 图是 detail.svgLayer，瓦片图是它的第一层）
-    if (miniAutoFloor) view.setFloor('auto');
-    else view.setFloor(view.baseLayer || (detail && detail.svgLayer) || 'auto');
+    applyMiniFloor();
     // 房间成员：雷达上也画队友（离得近的时候比主窗口更有用）
     if (room) view.setPeers(Array.isArray(room.peers) ? room.peers : []);
     else view.setPeers([]);
@@ -526,11 +554,13 @@ function endMapPan(e) {
   if (e && e.pointerId != null) { try { document.getElementById('mini-root').releasePointerCapture(e.pointerId); } catch {} }
 }
 
-/** 视野偏移归零（Ctrl + 双击） */
+/** 视野偏移归零、楼层回到自动（Ctrl + 双击） */
 function resetPanOffset() {
   panOffset.x = 0;
   panOffset.y = 0;
   pendingCenter = null;
+  pickedFloor = null;
+  applyMiniFloor();
   api.miniProbe({ ev: 'pan-reset' });
   if (view.player) centerOnPlayer(false);
   else centerOnMap();

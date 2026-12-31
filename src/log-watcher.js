@@ -227,6 +227,7 @@ class LogWatcher {
       return;
     }
     let best = null;
+    let phase = null; // 那次进图之后最后的阶段：已经开打 / 已经回主菜单
     for (const name of files) {
       const full = path.join(dirFull, name);
       let size;
@@ -245,12 +246,14 @@ class LogWatcher {
       for (let i = lines.length - 1; i >= 0; i--) {
         const ev = parseLogLine(lines[i]);
         if (!ev) continue;
+        if ((ev.type === 'game-started' || ev.type === 'raid-ended') && (!phase || (ev.ts || 0) > (phase.ts || 0))) phase = ev;
         if (ev.type !== 'scene-preset' && ev.type !== 'network-game-create') continue;
         if (ev.raidCode && (!best || (ev.ts || 0) >= (best.ts || 0))) best = ev;
         break; // 每个文件只看最后一条地图行
       }
     }
     if (best) this.onEvent(best);
+    if (best && phase && (phase.ts || 0) >= (best.ts || 0)) this.onEvent(phase);
   }
 
   readTails(fileChanged) {

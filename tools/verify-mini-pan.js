@@ -8,7 +8,8 @@
  *   1) Ctrl 按下 -> 进入平移态（body.panning），主进程记 `pan start`，且**不能**触发窗口拖动
  *   2) 松手      -> 主进程记 `pan end (release)`（回归防线：曾经漏掉收尾，一直拖到 15s 超时）
  *   3) Ctrl 双击 -> 触发 `pan-reset`（不依赖会被 preventDefault 掐掉的 dblclick 事件）
- *   4) 源码防线 -> pointerup 处理里必须同时收尾"平移"和"窗口拖动"
+ *   4) Ctrl+滚轮 -> 只换雷达的楼层，不缩放；普通滚轮仍缩放；Ctrl 双击后楼层回到自动
+ *   5) 源码防线 -> pointerup 处理里必须同时收尾"平移"和"窗口拖动"
  *
  * 用法:
  *   npx electron . --remote-debugging-port=9222
@@ -150,7 +151,41 @@ function check(name, ok, detail) {
     check('双击期间不会误开窗口拖动', countIn(lines, 'drag start', since) === 0,
       `${countIn(lines, 'drag start', since)} 条 drag start`);
 
-    // ---- 3) 源码防线：松手时必须两种手势都收尾 ----
+    // ---- 3) Ctrl+滚轮换层 ----
+    const map0 = (await mapEval('window.api.getState()')).mapId;
+    try {
+      await mapEval(`window.api.listMaps().then((l) => window.api.selectMap({ id: l.find((m) => m.key === 'factory').id }))`);
+      for (let i = 0; i < 40 && (await miniEval('window.__view.detail && window.__view.detail.key')) !== 'factory'; i++) await sleep(150);
+      await sleep(500);
+      const wheel = async (deltaY, modifiers) => {
+        await cdp(miniTarget.webSocketDebuggerUrl, [['Input.dispatchMouseEvent', { type: 'mouseWheel', x: cx, y: cy, deltaX: 0, deltaY, modifiers }]]);
+        await sleep(250);
+      };
+      const now = () => miniEval(`({ floor: window.__view.floor, scale: window.__view.view.scale,
+        shown: [...document.querySelectorAll('.plan-base image')].find((x) => x.getAttribute('display') !== 'none').getAttribute('data-layer'),
+        toast: (document.querySelector('.floor-toast') || {}).textContent })`);
+      const f0 = await now();
+      await wheel(-120, CTRL);
+      const f1 = await now();
+      check('Ctrl+滚轮换雷达楼层且不缩放', f0.shown === '1' && f1.shown === '2' && f1.toast === '2层' && f1.scale === f0.scale, JSON.stringify([f0, f1]));
+      await mapEval('window.api.setConfig({ miniOpacity: 0.9 })'); // 任意一次状态广播
+      await sleep(400);
+      check('状态广播不会把手动选的层按回去', (await now()).shown === '2');
+      check('主地图的楼层不受雷达影响', (await mapEval('window.__view.floor')) === 'auto');
+      await wheel(-120, 0);
+      const f2 = await now();
+      check('普通滚轮仍缩放雷达、不换层', f2.scale > f1.scale && f2.shown === '2', JSON.stringify(f2));
+      const ask = await miniEval(`(async () => { const t = performance.now(); const v = await window.api.miniCtrlState({ quick: true }); return { v, ms: performance.now() - t }; })()`);
+      check('系统按键助手答得上来且够快（<150ms）', ask && typeof ask.v === 'boolean' && ask.ms < 150, JSON.stringify(ask));
+      for (const n of [1, 2]) { await mouse('mousePressed', cx, cy, CTRL, n); await mouse('mouseReleased', cx, cy, CTRL, n); await sleep(60); }
+      await sleep(300);
+      const f3 = await now();
+      check('Ctrl+双击后楼层回到自动', f3.floor === 'auto' && f3.shown === '1', JSON.stringify(f3));
+    } finally {
+      if (map0) await mapEval(`window.api.selectMap({ id: ${JSON.stringify(map0)} })`).catch(() => {});
+    }
+
+    // ---- 4) 源码防线：松手时必须两种手势都收尾 ----
     const src = await miniEval("fetch('app://renderer/minimap.js').then((r) => r.text())");
     const ok = typeof src === 'string' &&
       /pointerup',\s*\(e\)\s*=>\s*\{[^}]*endMapPan\(e\)[^}]*endWindowDrag\(\)/.test(src);

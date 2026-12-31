@@ -6,13 +6,15 @@ jobs.json: [{name, url, src, dst}]   src = 已下载的原始文件（webp/png/j
 输出: [{name, w, h, bytes, source}]
 """
 import json, os, sys
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 def main():
     jobs = json.load(open(sys.argv[1], encoding='utf-8'))
     width = int(sys.argv[2]); quality = int(sys.argv[3])
     out = []
-    for j in jobs:
+
+    def encode(j):
         src, dst = j['src'], j['dst']
         try:
             im = Image.open(src)
@@ -28,12 +30,17 @@ def main():
                 im = im.resize((width, max(1, round(h * width / w))), Image.LANCZOS)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             im.save(dst, 'WEBP', quality=quality, method=6)
-            out.append({'name': j['name'], 'w': im.width, 'h': im.height,
-                        'bytes': os.path.getsize(dst), 'source': j.get('url')})
+            return {'name': j['name'], 'w': im.width, 'h': im.height,
+                    'bytes': os.path.getsize(dst), 'source': j.get('url')}
         except Exception as e:
-            out.append({'name': j['name'], 'error': str(e)[:200], 'source': j.get('url')})
-        if len(out) % 100 == 0:
-            print('  [enc] %d/%d' % (len(out), len(jobs)), flush=True)
+            return {'name': j['name'], 'error': str(e)[:200], 'source': j.get('url')}
+
+    # Pillow 编码时会放开 GIL，几条线程就能并行；map 保持原顺序
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        for r in pool.map(encode, jobs):
+            out.append(r)
+            if len(out) % 100 == 0:
+                print('  [enc] %d/%d' % (len(out), len(jobs)), flush=True)
     json.dump(out, open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
 
 if __name__ == '__main__':

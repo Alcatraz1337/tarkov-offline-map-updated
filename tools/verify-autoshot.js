@@ -13,8 +13,9 @@
  *   3) 打开自动截图、间隔设成 5 秒：
  *      - 状态里 enabled / key / intervalSec / dryRun / running 都要对
  *      - presses 要随时间递增（真的到了间隔才按）
- *      - 干跑模式永远拿不到新定位 -> 连续 3 次后必须自动暂停并说明原因
- *      - 重新开关一次能解除暂停；关掉后 running=false（定时器收干净）
+ *      - 加载画面 / 主菜单里不按，新一局自动恢复
+ *      - 干跑模式永远拿不到新定位 -> 连续 3 次后必须放慢并说明原因
+ *      - 重新开关一次能恢复正常间隔；关掉后 running=false（定时器收干净）
  *   4) 键名归一化与非法键名兜底
  *   5) 收尾：把配置原样写回
  *
@@ -126,7 +127,8 @@ function makeFakeLogs(root, bundle, rcid) {
   const shots = path.join(tmp, 'Screenshots');
   fs.mkdirSync(logsRoot, { recursive: true });
   fs.mkdirSync(shots, { recursive: true });
-  makeFakeLogs(logsRoot, 'customs_preset', 'bigmap');
+  const fake = makeFakeLogs(logsRoot, 'customs_preset', 'bigmap');
+  const logLine = (sec, msg) => fs.appendFileSync(fake.file, `2026-09-18 21:01:${sec}.000|1.1.5.1.47473|Info|application|${msg}\n`);
 
   const status = () => mapEval('window.api.getState().then((s) => s.autoShotStatus)');
   const waitFor = async (fn, ms = 20000, step = 300) => {
@@ -145,9 +147,13 @@ function makeFakeLogs(root, bundle, rcid) {
     await mapEval(`window.api.setConfig({ logsPath: ${JSON.stringify(logsRoot)}, screenshotsPath: ${JSON.stringify(shots)} })`);
     await sleep(1800);
     const raid = await mapEval('window.api.getState()');
-    check('假进图日志已识别（局内成立）', raid.mapKey === 'customs', `mapKey=${raid.mapKey}`);
+    check('假进图日志已识别', raid.mapKey === 'customs', `mapKey=${raid.mapKey}`);
 
     await mapEval(`window.api.setConfig({ autoShot: { enabled: true, intervalSec: 5, key: 'F12' } })`);
+    await sleep(2500);
+    const loading = await status();
+    check('加载画面里不按（还没 GameStarted）', !!loading && loading.inRaid === false && loading.presses === 0, JSON.stringify(loading));
+    logLine('10', 'GameStarted:47.32(10.86) real:66.47(12.04) diff:19.15');
     const st1 = await waitFor((s) => s && s.enabled && s.inRaid && s.presses >= 1, 20000);
     check('状态里开关/键位/间隔/运行中/局内都对',
       !!st1 && st1.enabled === true && st1.key === 'F12' && st1.intervalSec === 5 && st1.running === true && st1.inRaid === true,
@@ -162,18 +168,27 @@ function makeFakeLogs(root, bundle, rcid) {
     check('间隔没到不重复按', stillEarly && stillEarly.presses <= early.presses + 1,
       `presses ${early.presses} -> ${stillEarly.presses}（间隔 5s）`);
 
-    // 3) 干跑模式下永远没有新定位 -> 连续 3 次后自动暂停
+    // 3) 干跑模式下永远没有新定位 -> 连续 3 次后放慢
     const paused = await waitFor((s) => s && s.paused === true, 25000);
-    check('连续 3 次没拿到新定位 -> 自动暂停',
+    check('连续 3 次没拿到新定位 -> 放慢',
       !!paused && paused.paused === true && paused.pauseReason === 'no-effect',
       paused ? `presses=${paused.presses} pauseReason=${paused.pauseReason}` : '-');
-    check('暂停时给出的原因能读懂（界面上会显示这句）',
+    check('放慢时给出的原因能读懂（界面上会显示这句）',
       !!paused && paused.lastSkip === 'no-effect', paused && paused.lastSkip);
     const pressesAtPause = paused ? paused.presses : -1;
     await sleep(6000);
     const afterPause = await status();
-    check('暂停后不再按了', !!afterPause && afterPause.presses === pressesAtPause,
+    check('放慢后不再按原来的 5 秒间隔按', !!afterPause && afterPause.presses === pressesAtPause,
       `presses ${pressesAtPause} -> ${afterPause && afterPause.presses}`);
+
+    // 回主菜单 -> 停按；新一局 -> 清掉上一局的失败，马上恢复
+    logLine('30', 'CompleteSelectedProfile ProfileId:0123456789abcdef01234567 AccountId:1');
+    const menu = await waitFor((s) => s && s.inRaid === false, 10000);
+    check('回到主菜单就停按', !!menu && menu.inRaid === false, JSON.stringify(menu));
+    logLine('40', 'scene preset path:maps/customs_preset.bundle rcid:bigmap.scenespreset.asset');
+    logLine('50', 'GameStarted:47.32(10.86) real:66.47(12.04) diff:19.15');
+    const next = await waitFor((s) => s && s.inRaid && !s.paused && s.presses > pressesAtPause, 12000);
+    check('新一局自动恢复按键，不用手按', !!next && next.inRaid && !next.paused && next.presses > pressesAtPause, JSON.stringify(next));
 
     // 4) 重新开关一次 = 给一次重试机会
     await mapEval(`window.api.setConfig({ autoShot: { enabled: false } })`);
@@ -182,7 +197,7 @@ function makeFakeLogs(root, bundle, rcid) {
     check('关掉后定时器收干净（running=false）', !!off && off.enabled === false && off.running === false, JSON.stringify(off));
     await mapEval(`window.api.setConfig({ autoShot: { enabled: true, intervalSec: 5, key: 'F12' } })`);
     const resumed = await waitFor((s) => s && s.enabled && s.paused === false, 8000);
-    check('重新打开后暂停被解除', !!resumed && resumed.enabled === true && resumed.paused === false, JSON.stringify(resumed));
+    check('重新打开后恢复正常间隔', !!resumed && resumed.enabled === true && resumed.paused === false, JSON.stringify(resumed));
 
     // 5) 键名归一化 + 非法键名兜底
     await mapEval(`window.api.setConfig({ autoShot: { enabled: true, intervalSec: 30, key: 'print screen' } })`);

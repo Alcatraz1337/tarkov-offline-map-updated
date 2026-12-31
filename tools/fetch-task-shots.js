@@ -17,6 +17,7 @@
  *   node tools/fetch-task-shots.js --python=<python.exe> [--width=1600] [--quality=82] [--jobs=8]
  *   node tools/fetch-task-shots.js --manifest-only         # 只重扫已有文件写 manifest
  *   node tools/fetch-task-shots.js --limit=20              # 冒烟
+ *   node tools/fetch-task-shots.js --assets=build/storyline-assets.json   # 主线剧情截图（fetch-storyline.js 产出的清单）
  */
 const fs = require('fs');
 const path = require('path');
@@ -24,7 +25,6 @@ const { spawnSync } = require('child_process');
 
 const REPO = path.join(__dirname, '..');
 const GUIDES = path.join(REPO, 'data', 'task-guides.json');
-const ASSETS = path.join(REPO, 'build', 'guide-assets.json');
 const RAW = path.join(REPO, 'build', 'shot-raw');
 const OUTDIR = path.join(REPO, 'data', 'task-shots');
 const MANIFEST = path.join(OUTDIR, 'manifest.json');
@@ -42,6 +42,9 @@ const QUALITY = Number(arg('quality', 82));
 const JOBS = Number(arg('jobs', 8));
 const LIMIT = Number(arg('limit', 0)) || 0;
 const PYTHON = arg('python', process.env.TARKOV_PYTHON || 'python');
+// 只处理另一份清单（如 build/storyline-assets.json），已有截图与尺寸记录保持不动
+const ASSETS_ARG = arg('assets', null);
+const ASSETS = ASSETS_ARG ? path.resolve(REPO, ASSETS_ARG) : path.join(REPO, 'build', 'guide-assets.json');
 const MANIFEST_ONLY = process.argv.includes('--manifest-only');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -145,7 +148,7 @@ function writeManifest(extra) {
   const encErr = enc.filter((x) => x.error);
 
   // ---- 3) manifest ----
-  const sizes = {};
+  const sizes = ASSETS_ARG && fs.existsSync(MANIFEST) ? (JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).sizes || {}) : {};
   for (const x of enc) if (!x.error) sizes[x.name] = { w: x.w, h: x.h, bytes: x.bytes };
   const m = writeManifest({ sizes, failures });
   console.log(`[out] ${m.count} 张，${(m.bytes / 1024 / 1024).toFixed(1)} MB（重编码失败 ${encErr.length}，下载失败 ${failures.length}）`);

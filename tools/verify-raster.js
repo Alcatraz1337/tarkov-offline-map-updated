@@ -238,6 +238,32 @@ async function main() {
       held && held.value === '2' && held.floor === '2' && held.state === '2',
       JSON.stringify(held));
 
+    // Ctrl+滚轮换层（真实输入事件）：从当前层出发，一格一层，到顶停住，缩放比例不变
+    const wheel = async (deltaY, modifiers) => {
+      const p = await ev(`(() => { const r = document.querySelector('.mapstage').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await cdp(mapWs, [['Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY, modifiers }]]);
+      await sleep(60);
+    };
+    const floorNow = () => ev(`(async () => ({
+      value: document.querySelector('#floor-select').value, scale: window.__view.view.scale,
+      shown: [...document.querySelectorAll('.plan-base image')].find((x) => x.getAttribute('display') !== 'none').getAttribute('data-layer'),
+      toast: (document.querySelector('.floor-toast') || {}).textContent, state: (await window.api.getState()).floor,
+    }))()`);
+    const w0 = await floorNow();
+    await wheel(120, 2); await wheel(120, 2);
+    const wDown = await floorNow();
+    await wheel(120, 2);
+    const wBottom = await floorNow();
+    await wheel(-120, 2);
+    const wUp = await floorNow();
+    check('Ctrl+滚轮：向下两格 2层→地下1层，到底停住，向上一格回 1层',
+      wDown.shown === '-1' && wDown.value === '-1' && wDown.state === '-1' && wBottom.shown === '-1'
+      && wUp.shown === '1' && wUp.value === '1' && wUp.toast === '1层', JSON.stringify([wDown, wBottom, wUp]));
+    check('Ctrl+滚轮不改缩放', wUp.scale === w0.scale, `${w0.scale} -> ${wUp.scale}`);
+    await wheel(-120, 0);
+    const wZoom = await floorNow();
+    check('不按 Ctrl 的滚轮仍是缩放、不换层', wZoom.scale > wUp.scale && wZoom.shown === '1', JSON.stringify(wZoom));
+
     // ---------------------------------------------------------------- 3) 截图（人工核对底图与标记是否对齐）
     // 先把楼层选回"自动"再截：上面刚切到二层，不然截出来的二层看着像"底图没画出来"
     await ev(`(() => {

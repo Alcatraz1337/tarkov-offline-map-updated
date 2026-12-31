@@ -45,3 +45,20 @@ test('写明楼层的点：有高度范围的只算那层，没有的（森林�
   assert.deepStrictEqual(at('实验室', { x: 0, z: 0, floor: '地下1层' }), ['-1']);
   assert.deepStrictEqual(at('森林', { x: 0, z: 0, floor: '-1' }), ['-1', '1']);
 });
+
+test('Ctrl+滚轮换层：一次一层，到顶到底停住', async () => {
+  const { stepFloor } = await lib();
+  const floors = [{ key: '-1' }, { key: '1' }, { key: '2' }];
+  assert.strictEqual(stepFloor(floors, '1', 1), '2');
+  assert.strictEqual(stepFloor(floors, '1', -1), '-1');
+  assert.strictEqual(stepFloor(floors, '2', 1), '2');
+  assert.strictEqual(stepFloor(floors, '-1', -1), '-1');
+  assert.strictEqual(stepFloor(floors, '没有这层', 1), '没有这层');
+});
+
+test('每张图的楼层都是从下到上排的（换层方向靠这个顺序）', () => {
+  for (const m of maps) {
+    const keys = ((m.detail.basemap && m.detail.basemap.floors) || []).map((f) => Number(f.key));
+    assert.deepStrictEqual(keys, [...keys].sort((a, b) => a - b), m.name);
+  }
+});

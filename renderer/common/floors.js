@@ -7,6 +7,13 @@
 const inBounds = (ext, x, z) => !ext.bounds || ext.bounds.some(([[x1, z1], [x2, z2]]) =>
   x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && z >= Math.min(z1, z2) && z <= Math.max(z1, z2));
 
+/** 从 current 往上（dir=1）/ 往下（dir=-1）一层；到顶、到底就停在原层。floors 从下到上排 */
+export function stepFloor(floors, current, dir) {
+  const i = floors.findIndex((f) => f.key === current);
+  const next = i < 0 ? null : floors[i + dir];
+  return next ? next.key : current;
+}
+
 /** 某个高度属于哪一层 */
 export function floorAt(floors, base, x, y, z) {
   for (const f of floors) {
